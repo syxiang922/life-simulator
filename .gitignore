@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.env
+*.egg-info/
+dist/
+build/
+gen_checkpoint.json
+gen_log.txt
+gen_*.py
+generate_events2.py
+test_api.py
+
+# Node
+node_modules/
+web/node_modules/
+web/dist/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
