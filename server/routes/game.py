@@ -14,8 +14,9 @@ from services.game_service import (
     MAINLINE_SWITCH_AGES, DEFAULT_MAINLINES,
     used_events, apply_talent_bonus, ensure_min_choices, get_next_age,
     is_key_event, get_should_draw, get_talent_event, get_plain_event,
-    get_world_hint, call_ai, call_ai_stream,
+    get_world_hint, call_ai, call_ai_stream, generate_year_events,
 )
+from log_service import send_log
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/life", tags=["life"])
@@ -152,16 +153,28 @@ async def create_game_endpoint(req: Request, db: Session = Depends(get_db)):
     game_id = str(uuid.uuid4())
     default_attrs = {"health": 5, "wealth": 5, "intelligence": 5, "family": 5, "appearance": 5} if world == "bazi" else {**attrs}
 
-    used_events.clear()
+    # 计算初始金钱
+    init_money = 0
+    if world != "xianxia":
+        talent_base = {"epic": 1000000, "rare": 200000, "common": 10000}
+        talent_base_negative = {"epic": 500000, "rare": 100000, "common": 5000}
+        for t in (talents or []):
+            is_negative = t.get("negative", False)
+            base_map = talent_base_negative if is_negative else talent_base
+            base = base_map.get(t.get("rarity", "common"), 10000)
+            wealth_points = default_attrs.get("wealth", 1)
+            init_money = base * max(wealth_points, 1)
+            break  # 只取第一个天赋
 
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     game = LifeGame(
         game_id=game_id, world=world, name="你", gender=gender,
-        attrs={**default_attrs, "happiness": 50}, talents=talents or [],
+        attrs={**default_attrs, "happiness": 50, "money": init_money}, talents=talents or [],
         bazi=bazi if world == "bazi" else None,
         age=0, phase="birth", is_finished=0, timeline=[],
         current_event=None, user_id=None, nickname=nickname or "",
         life_state={"in_school": True, "single": True},
+        category_weights={},
         created_at=now, updated_at=now,
     )
     db.add(game)
@@ -169,6 +182,7 @@ async def create_game_endpoint(req: Request, db: Session = Depends(get_db)):
     db.refresh(game)
 
     logger.info(f"创建游戏-世界:{world}, 性别:{gender}")
+    await send_log(f"创建游戏: {world} {gender} {nickname}", "info", {"gameId": game_id, "world": world, "gender": gender, "nickname": nickname})
     return make_resp(data={
         "gameId": game.game_id, "world": game.world, "gender": game.gender,
         "age": game.age, "phase": game.phase, "attrs": game.attrs,
@@ -201,7 +215,7 @@ async def init_story_endpoint(req: Request, db: Session = Depends(get_db)):
         b = game.bazi
         bazi_info = f"\n八字：{b.get('yearGan','')}{b.get('yearZhi','')}年 {b.get('monthGan','')}{b.get('monthZhi','')}月 {b.get('dayGan','')}{b.get('dayZhi','')}日 {b.get('hourGan','')}{b.get('hourZhi','')}时"
 
-    user_prompt = f"【{world_name}】你，{game.gender}性，属性{json.dumps(game.attrs, ensure_ascii=False)}，天赋：{talents_str}{bazi_info}\n\n生成出生背景(100字内)：家庭环境+父母简况+出生细节(可结合天赋)。\n\nJSON：{{\"background\":\"背景\"}}"
+    user_prompt = f"【{world_name}】你，{game.gender}性，属性{json.dumps(game.attrs, ensure_ascii=False)}，天赋：{talents_str}{bazi_info}\n\n生成出生背景(80字内)：仅描述出生时的家庭环境和父母情况，禁止写入出生后的事件。天赋影响仅体现在出生时的先天特征(如体弱、外貌等)，不得包含成长后的表现。\n\nJSON：{{\"background\":\"背景\"}}"
 
     if not is_stream:
         try:
@@ -344,21 +358,22 @@ async def choose_endpoint(req: Request, db: Session = Depends(get_db)):
                 merged[k] = merged.get(k, 0) + v
             for k, v in merged.items():
                 if k in new_attrs:
-                    new_attrs[k] = max(0, min(10, (new_attrs.get(k, 0) + v)))
+                    new_attrs[k] = max(0, min(5, (new_attrs.get(k, 0) + v)))
 
             timeline = list(game.timeline or [])
             for a in range(1, first_age):
-                evt = get_talent_event(game.talents, game.world, a) or get_plain_event(game.world, a, game.life_state)
-                evt_attr = evt.get("attr", {})
-                for k, v in evt_attr.items():
-                    if k in new_attrs:
-                        new_attrs[k] = max(0, min(10, (new_attrs.get(k, 0) + v)))
-                timeline.append({"age": a, "event": evt["text"], "attrChange": evt_attr})
-            timeline.append({"age": first_age, "event": ai_result.get("log", "")})
+                year_events = generate_year_events(game.talents, game.world, a, game.life_state)
+                for evt in year_events:
+                    evt_attr = evt.get("attr", {})
+                    for k, v in evt_attr.items():
+                        if k in new_attrs:
+                            new_attrs[k] = max(0, min(5, (new_attrs.get(k, 0) + v)))
+                    timeline.append({"age": a, "event": evt["text"], "attrChange": evt_attr})
+            timeline.append({"age": first_age, "event": ai_result.get("log", ""), "attrChange": merged})
 
             game.attrs = new_attrs
             game.timeline = timeline
-            game.age = (ai_result.get("nextEvent") or {}).get("age", first_age)
+            game.age = first_age
             game.current_event = ensure_min_choices(ai_result.get("nextEvent"))
             game.updated_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             db.commit()
@@ -393,7 +408,7 @@ async def choose_endpoint(req: Request, db: Session = Depends(get_db)):
 
             if next_age > 80 or (next_age > 75 and random.random() < 0.3) or new_attrs.get("health", 1) <= 0:
                 death_desc = "你的身体终于承受不住，永远地闭上了双眼..." if new_attrs.get("health", 0) <= 0 else "岁月不饶人，你平静地走完了这一生..."
-                timeline.append({"age": game.age, "event": f"{current_event['title']}：{result_log}"})
+                timeline.append({"age": game.age, "event": f"{current_event['title']}：{result_log}", "attrChange": attr_change})
                 timeline.append({"age": game.age, "event": death_desc})
                 game.attrs = new_attrs
                 game.timeline = timeline
@@ -411,35 +426,51 @@ async def choose_endpoint(req: Request, db: Session = Depends(get_db)):
                 }
 
             use_ai = is_key_event(game.age, next_age)
-            encounter = None
-            encounter_prompt = ""
 
-            if use_ai and random.random() < 0.3:
-                encounter = get_random_encounter(db, game.world, game.game_id)
-                if encounter:
-                    enc_gender = encounter["gender"]
-                    enc_talents = encounter["talents"]
-                    enc_title = encounter["titleName"]
-                    enc_summary = encounter["summary"]
-                    encounter_prompt = (
-                        f"\n\n【互动角色】你在人生中遇到了一个特别的人："
-                        f"一位{enc_gender}性，天赋：{enc_talents}，"
-                        f"人称\"{enc_title}\"，人生经历：{enc_summary}。"
-                        f"请将此人自然地编织进事件中（如同事、对手、偶遇者等），"
-                        f"并在log中提及此人。"
-                    )
+            # 为当前年龄生成普通事件（每年4个）
+            for evt in generate_year_events(game.talents, game.world, next_age, game.life_state):
+                evt_attr = evt.get("attr", {})
+                for k, v in evt_attr.items():
+                    if k in new_attrs:
+                        new_attrs[k] = max(0, min(5, (new_attrs.get(k, 0) + v)))
 
             if use_ai:
+                encounter = None
+                encounter_prompt = ""
+
+                if random.random() < 0.3:
+                    encounter = get_random_encounter(db, game.world, game.game_id)
+                    if encounter:
+                        enc_gender = encounter["gender"]
+                        enc_talents = encounter["talents"]
+                        enc_title = encounter["titleName"]
+                        enc_summary = encounter["summary"]
+                        encounter_prompt = (
+                            f"\n\n【互动角色】你在人生中遇到了一个特别的人："
+                            f"一位{enc_gender}性，天赋：{enc_talents}，"
+                            f"人称\"{enc_title}\"，人生经历：{enc_summary}。"
+                            f"请将此人自然地编织进事件中（如同事、对手、偶遇者等），"
+                            f"并在log中提及此人。"
+                        )
+
                 recent_timeline = "；".join(f"{t['age']}岁:{t['event']}" for t in (game.timeline or [])[-12:])
-                attrs_str = json.dumps(game.attrs, ensure_ascii=False)
+                attrs_str = json.dumps(new_attrs, ensure_ascii=False)
                 xianxia_hint = "适当推进修炼境界。" if game.world == "xianxia" else ""
+
+                weights = game.category_weights or {}
+                pref_hint = ""
+                if weights:
+                    top = sorted(weights.items(), key=lambda x: x[1], reverse=True)[:3]
+                    pref_hint = f"\n玩家偏好：{'、'.join(f'{k}({v}次)' for k, v in top)}。优先生成相关事件。"
+
                 json_template = json.dumps({"log": "结果", "attrChange": {"health": 0}, "isDead": False, "nextEvent": {"age": next_age, "title": "标题", "description": "描述", "choices": [{"id": "a", "text": "A"}, {"id": "b", "text": "B"}, {"id": "c", "text": "C"}]}}, ensure_ascii=False)
                 prompt_lines = [
                     f"【{world_name}】{world_hint}",
-                    f"你，{game.gender}性，{game.age}岁，属性{attrs_str}，天赋：{talents_str}",
+                    f"你，{game.gender}性，{next_age}岁，属性{attrs_str}，天赋：{talents_str}",
                     f"最近履历：{recent_timeline}",
                     f"上事件：{current_event['title']}",
                     f"你的选择：{choice_text}",
+                    pref_hint,
                     "",
                     f"描述选择结果(20字内)，计算属性变化(至少1项,-2到+2)，生成{next_age}岁事件(标题+描述30字内)+3选项(每项5字内)。{xianxia_hint}",
                     "年龄超75或health<=0可触发死亡。",
@@ -453,44 +484,53 @@ async def choose_endpoint(req: Request, db: Session = Depends(get_db)):
                 ai_result = await call_ai(SYSTEM_PROMPT, user_prompt)
                 ai_attr_change = ai_result.get("attrChange", {})
                 t_bonus = apply_talent_bonus(game.talents, ai_attr_change)
+                merged_attr_change = dict(ai_attr_change)
+                for k, v in t_bonus.items():
+                    merged_attr_change[k] = merged_attr_change.get(k, 0) + v
                 for k, v in ai_attr_change.items():
                     if k in new_attrs:
-                        new_attrs[k] = max(0, min(10, (new_attrs.get(k, 0) + v)))
+                        new_attrs[k] = max(0, min(5, (new_attrs.get(k, 0) + v)))
                         attr_change[k] = v
                 for k, v in t_bonus.items():
                     if k in new_attrs:
-                        new_attrs[k] = max(0, min(10, (new_attrs.get(k, 0) + v)))
+                        new_attrs[k] = max(0, min(5, (new_attrs.get(k, 0) + v)))
                         attr_change[k] = attr_change.get(k, 0) + v
 
-                # 更新 life_state
                 state_change = ai_result.get("stateChange", {})
                 if state_change:
                     current_state = dict(game.life_state or {})
                     current_state.update(state_change)
                     game.life_state = current_state
 
-                timeline.append({"age": game.age, "event": f"{current_event['title']} → {ai_result.get('log', '')}"})
-                actual_next_age = (ai_result.get("nextEvent") or {}).get("age", next_age)
+                event_tags = current_event.get("tags", [])
+                if event_tags:
+                    weights = dict(game.category_weights or {})
+                    for tag in event_tags:
+                        weights[tag] = weights.get(tag, 0) + 1
+                    game.category_weights = weights
+
+                timeline.append({"age": game.age, "event": f"{current_event['title']} → {ai_result.get('log', '')}", "attrChange": attr_change})
+
+                # 将今年的普通事件添加到时间线
+                for evt in generate_year_events(game.talents, game.world, next_age, game.life_state):
+                    evt_attr = evt.get("attr", {})
+                    for k, v in evt_attr.items():
+                        if k in new_attrs:
+                            new_attrs[k] = max(0, min(5, (new_attrs.get(k, 0) + v)))
+                    timeline.append({"age": next_age, "event": evt["text"], "attrChange": evt_attr})
 
                 if ai_result.get("isDead") or new_attrs.get("health", 1) <= 0:
-                    for a in range(game.age + 1, actual_next_age + 1):
-                        evt = get_talent_event(game.talents, game.world, a) or get_plain_event(game.world, a, game.life_state)
-                        timeline.append({"age": a, "event": evt["text"], "attrChange": evt.get("attr")})
+                    timeline.append({"age": next_age, "event": "你的生命走到了尽头..."})
                     game.is_finished = 1
                     game.current_event = None
                     game.ending_title = "人生落幕"
                     game.phase = "dead"
-                    game.age = actual_next_age
+                    game.age = next_age
                 else:
-                    for a in range(game.age + 1, actual_next_age):
-                        evt = get_talent_event(game.talents, game.world, a) or get_plain_event(game.world, a, game.life_state)
-                        evt_attr = evt.get("attr", {})
-                        for k, v in evt_attr.items():
-                            if k in new_attrs:
-                                new_attrs[k] = max(0, min(10, (new_attrs.get(k, 0) + v)))
-                        timeline.append({"age": a, "event": evt["text"], "attrChange": evt_attr})
                     game.current_event = ensure_min_choices(ai_result.get("nextEvent"))
-                    game.age = actual_next_age
+                    if game.current_event:
+                        game.current_event["age"] = next_age
+                    game.age = next_age
 
                 game.attrs = new_attrs
                 game.timeline = timeline
@@ -513,15 +553,15 @@ async def choose_endpoint(req: Request, db: Session = Depends(get_db)):
                     }
                 return result
             else:
-                timeline.append({"age": game.age, "event": f"{current_event['title']} → {result_log}"})
-                for a in range(game.age + 1, next_age):
-                    evt = get_talent_event(game.talents, game.world, a) or get_plain_event(game.world, a, game.life_state)
+                # 非关键事件年：添加普通事件到时间线，推进1年，继续循环
+                timeline.append({"age": game.age, "event": f"{current_event['title']} → {result_log}", "attrChange": attr_change})
+                for evt in generate_year_events(game.talents, game.world, next_age, game.life_state):
                     evt_attr = evt.get("attr", {})
                     for k, v in evt_attr.items():
                         if k in new_attrs:
-                            new_attrs[k] = max(0, min(10, (new_attrs.get(k, 0) + v)))
+                            new_attrs[k] = max(0, min(5, (new_attrs.get(k, 0) + v)))
                             attr_change[k] = attr_change.get(k, 0) + v
-                    timeline.append({"age": a, "event": evt["text"], "attrChange": evt_attr})
+                    timeline.append({"age": next_age, "event": evt["text"], "attrChange": evt_attr})
 
                 game.attrs = new_attrs
                 game.timeline = timeline
@@ -613,6 +653,7 @@ async def finish_endpoint(req: Request, db: Session = Depends(get_db)):
         game.updated_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         db.commit()
         logger.info(f"游戏结束-享年{game.age}岁, 评分:{game.score}")
+        await send_log(f"游戏结束: {game.nickname or '匿名'} 享年{game.age}岁 评分{game.score}", "info", {"gameId": game.game_id, "age": game.age, "score": game.score, "nickname": game.nickname})
 
         return make_resp(data={
             "ending": {
@@ -637,11 +678,25 @@ async def restart_endpoint(req: Request, db: Session = Depends(get_db)):
         return make_resp(404, msg="游戏不存在")
 
     if game.world == "bazi":
-        default_attrs = {"health": 5, "wealth": 5, "intelligence": 5, "family": 5, "appearance": 5, "happiness": 50}
+        default_attrs = {"health": 5, "wealth": 5, "intelligence": 5, "appearance": 5, "social": 5, "happiness": 50, "money": 0}
     else:
         base = WORLD_ATTRS[game.world]
         default_attrs = {k: 0 for k in base}
         default_attrs["happiness"] = 50
+
+    # 计算初始金钱
+    init_money = 0
+    if game.world != "xianxia":
+        talent_base = {"epic": 1000000, "rare": 200000, "common": 10000}
+        talent_base_negative = {"epic": 500000, "rare": 100000, "common": 5000}
+        for t in (game.talents or []):
+            is_negative = t.get("negative", False)
+            base_map = talent_base_negative if is_negative else talent_base
+            base_money = base_map.get(t.get("rarity", "common"), 10000)
+            wealth_points = default_attrs.get("wealth", 1)
+            init_money = base_money * max(wealth_points, 1)
+            break
+    default_attrs["money"] = init_money
 
     used_events.clear()
 

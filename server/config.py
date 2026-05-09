@@ -9,9 +9,9 @@ class Settings(BaseSettings):
     DB_PASS: str = 'FTCEJ3^bPDkC6p%p'
     JWT_SECRET: str = 'life_simulator_secret'
     JWT_EXPIRE_DAYS: int = 7
-    AI_ENDPOINT: str = ''
-    AI_API_KEY: str = ''
-    AI_MODEL: str = 'MiniMax-M2.7'
+    AI_ENDPOINT: str = 'https://nayuyu.top/api/ai/external/chat'
+    AI_API_KEY: str = 'nyai_878cb357a1bf0bc9b43a3aa3dfd49aafa3d13969fc922bbff8dcd6770bd5da60'
+    AI_MODEL: str = 'MiniMax-M2.5-highspeed'
     AI_TEMPERATURE: float = 0.9
     AI_MAX_TOKENS: int = 2000
 

@@ -2,14 +2,9 @@
   <div class="life-page">
     <div class="life-container">
       <div v-if="step === 'world'" class="step-section">
-        <div class="section-icon">🌍</div>
+        <div class="lb-badge" @click="goToLeaderboard">排行榜</div>
         <div class="section-title">AI 人生模拟器</div>
         <div class="section-desc">选择一个世界，开始你的人生旅程</div>
-        <div class="nickname-row">
-          <el-input v-model="form.nickname" placeholder="输入你的昵称" size="large" maxlength="12" clearable style="max-width:280px">
-            <template #prefix><span style="font-size:18px">👤</span></template>
-          </el-input>
-        </div>
         <div class="world-cards">
           <div v-for="w in worlds" :key="w.key" :class="['world-card', { selected: form.world === w.key }]" @click="form.world = w.key">
             <div class="world-icon">{{ w.icon }}</div>
@@ -19,59 +14,58 @@
         </div>
         <div class="step-actions">
           <el-button type="primary" size="large" round @click="goToTalents" :disabled="!form.world" class="btn-main">开始这一世</el-button>
-          <el-button size="large" round @click="goToLeaderboard" class="btn-leaderboard">🏆 排行榜</el-button>
         </div>
       </div>
 
       <div v-if="step === 'talents'" class="step-section">
         <div class="section-title">{{ selectedTalent ? '你选择了' : '请选择你的天赋' }}</div>
-        <div v-if="selectedTalent" class="talent-cards-selected">
-          <div :class="['tc-back', 'talent-selected-card', selectedTalent.negative ? 'neg-' + selectedTalent.rarity : selectedTalent.rarity]">
-            <div class="card-top"><div class="talent-rarity-tag">{{ rarityNames[selectedTalent.rarity] }}</div></div>
-            <div class="card-middle"><div class="talent-name">{{ selectedTalent.name }}</div></div>
-            <div class="card-bottom"><div class="talent-desc">{{ selectedTalent.desc }}</div></div>
+        <div v-if="selectedTalent" class="talent-result">
+          <div :class="['talent-card-final', selectedTalent.negative ? 'neg-' + selectedTalent.rarity : selectedTalent.rarity]">
+            <div class="talent-rarity-tag">{{ rarityNames[selectedTalent.rarity] }}</div>
+            <div class="talent-name">{{ selectedTalent.name }}</div>
+            <div class="talent-desc">{{ selectedTalent.desc }}</div>
           </div>
         </div>
-        <div v-else class="talent-cards">
-          <div v-for="(t, idx) in drawnTalents" :key="idx" :class="['talent-card-wrapper', { selected: selectedIdx === idx }]">
-            <div :class="['talent-card-flip', { flipped: t.revealed }]" @click="handleCardClick(idx)">
-              <div class="tc-front">
-                <div class="card-icon-wrapper"><div class="card-icon-main">✦</div><div class="card-icon-ring"></div><div class="card-icon-ring ring-2"></div></div>
-                <div class="talent-back-text">点击翻牌</div>
+        <div v-else-if="drawnTalents.length > 0" class="talent-list">
+          <div v-for="(t, idx) in drawnTalents" :key="idx" :class="['talent-card-item', t.negative ? 'neg-' + t.rarity : t.rarity, { revealed: t.revealed, selected: selectedIdx === idx }]" @click="handleCardClick(idx)">
+            <template v-if="t.revealed">
+              <div class="talent-rarity-tag">{{ rarityNames[t.rarity] }}</div>
+              <div class="talent-name">{{ t.name }}</div>
+              <div class="talent-desc">{{ t.desc }}</div>
+              <div class="card-refresh-btn" :style="{ visibility: t.refreshed ? 'hidden' : 'visible' }">
+                <el-button size="small" round @click.stop="refreshCard(idx)" :loading="refreshingIdx === idx">🔄 换一张</el-button>
               </div>
-              <div :class="['tc-back', t.negative ? 'neg-' + t.rarity : t.rarity]">
-                <div class="card-top"><div class="talent-rarity-tag">{{ talentRarityText(t) }}</div></div>
-                <div class="card-middle"><div class="talent-name">{{ t.name }}</div></div>
-                <div class="card-bottom"><div class="talent-desc">{{ t.desc }}</div></div>
-              </div>
-            </div>
-            <div v-if="t.revealed && !t.refreshed" class="card-refresh-btn">
-              <el-button size="small" round @click.stop="refreshCard(idx)" :loading="refreshingIdx === idx"><el-icon><Refresh /></el-icon> 换一张</el-button>
-            </div>
+            </template>
+            <template v-else>
+              <div class="card-mystery">✦</div>
+              <div class="card-mystery-text">点击翻牌</div>
+            </template>
           </div>
-          <div v-if="drawnTalents.length === 0" class="draw-hint"><p>命运之手已准备好</p></div>
+        </div>
+        <div v-else class="draw-hint">
+          <div class="draw-hint-icon">🎴</div>
+          <p>命运之手已准备好</p>
         </div>
         <div class="step-actions">
-          <el-button size="large" round @click="step = 'world'">返回</el-button>
-          <template v-if="drawnTalents.length === 0">
-            <el-button type="primary" size="large" round @click="doDrawTalents" :loading="drawing" :disabled="!form.world" class="btn-main">揭示命运</el-button>
-          </template>
-          <template v-else-if="!selectedTalent">
-            <el-button type="primary" size="large" round @click="handleRevealFate" :disabled="selectedIdx === -1" class="btn-main">揭示命运</el-button>
-          </template>
-          <template v-else>
-            <el-button type="primary" size="large" round @click="goToAttrs" class="btn-main">开始分配属性</el-button>
-          </template>
+          <el-button size="large" round @click="step = 'world'" class="btn-back">返回</el-button>
+          <el-button v-if="drawnTalents.length === 0" type="primary" size="large" round @click="doDrawTalents" :loading="drawing" :disabled="!form.world" class="btn-main">揭示命运</el-button>
+          <el-button v-else-if="!selectedTalent" type="primary" size="large" round @click="handleRevealFate" :disabled="selectedIdx === -1" class="btn-main">确认选择</el-button>
+          <el-button v-else type="primary" size="large" round @click="goToAttrs" class="btn-main">开始分配属性</el-button>
         </div>
       </div>
 
       <div v-if="step === 'attrs'" class="step-section">
-        <div class="section-icon">{{ worldIcons[form.world] || '🎲' }}</div>
         <div class="section-title">{{ currentWorldName }} · 属性分配</div>
         <div class="talent-bar">
           <span class="talent-bar-label">天赋：</span>
           <el-tag v-if="selectedTalent" :type="selectedTalent.rarity === 'epic' ? 'danger' : selectedTalent.rarity === 'rare' ? 'warning' : 'info'" size="small">{{ selectedTalent.name }}</el-tag>
         </div>
+        <div class="nickname-row">
+          <el-input v-model="form.nickname" placeholder="输入昵称（可选）" size="large" maxlength="12" clearable style="max-width:240px">
+            <template #prefix><span style="font-size:18px">👤</span></template>
+          </el-input>
+          <el-button size="large" @click="randomNickname" style="margin-left:8px">🎲 随机</el-button>
+        </div>
         <div class="gender-row">
           <span class="gender-label">性别</span>
           <el-radio-group v-model="form.gender" size="large">
@@ -103,75 +97,13 @@
             <div class="attr-row" v-for="(item, key) in attrConfig" :key="key">
               <div class="attr-emoji">{{ item.emoji }}</div>
               <div class="attr-label">{{ item.label }}</div>
-              <div class="attr-slider-wrap"><el-slider v-model="form.attrs[key]" :min="0" :max="10" :step="1" :show-tooltip="false" @input="clampAttrs(key)" /></div>
+              <div class="attr-slider-wrap"><el-slider v-model="form.attrs[key]" :min="0" :max="5" :step="1" :show-tooltip="false" @input="clampAttrs(key)" /></div>
               <div class="attr-value">{{ form.attrs[key] }}</div>
             </div>
           </div>
         </template>
         <div class="step-actions">
-          <el-button size="large" round @click="step = 'talents'">返回</el-button>
-          <el-button type="primary" size="large" round :disabled="!canCreate" @click="goToMainline" class="btn-main">选择人生主线</el-button>
-        </div>
-      </div>
-
-      <div v-if="step === 'mainline'" class="step-section">
-        <div class="section-icon">🎯</div>
-        <div class="section-title">选择人生主线</div>
-        <div class="section-desc">选择你想要专注的人生方向，或者选择"综合体验"来全面发展</div>
-        <div class="mainline-cards">
-          <div v-for="m in mainlines" :key="m.name" :class="['mainline-card', { selected: selectedMainline === m.name }]" @click="selectedMainline = m.name">
-            <div class="mainline-icon">{{ m.icon }}</div>
-            <div class="mainline-name">{{ m.name }}</div>
-            <div class="mainline-desc">{{ m.desc }}</div>
-          </div>
-        </div>
-        <div class="step-actions">
-          <el-button size="large" round @click="step = 'attrs'">返回</el-button>
-          <el-button type="primary" size="large" round @click="createAndEnter" :loading="creating" class="btn-main">开始人生</el-button>
-        </div>
-      </div>
-        <div class="gender-row">
-          <span class="gender-label">性别</span>
-          <el-radio-group v-model="form.gender" size="large">
-            <el-radio-button value="男">👦 男</el-radio-button>
-            <el-radio-button value="女">👧 女</el-radio-button>
-          </el-radio-group>
-        </div>
-        <template v-if="form.world === 'bazi'">
-          <div class="bazi-section">
-            <div class="bazi-title">选择你的八字</div>
-            <el-row :gutter="12" v-for="(label, idx) in baziLabels" :key="idx">
-              <el-col :xs="6" :sm="4"><div class="bazi-label">{{ label }}</div></el-col>
-              <el-col :xs="9" :sm="10">
-                <el-select v-model="form.bazi[baziKeys[idx].gan]" placeholder="天干" size="large" style="width:100%">
-                  <el-option v-for="g in tianGan" :key="g" :label="g" :value="g" />
-                </el-select>
-              </el-col>
-              <el-col :xs="9" :sm="10">
-                <el-select v-model="form.bazi[baziKeys[idx].zhi]" placeholder="地支" size="large" style="width:100%">
-                  <el-option v-for="z in diZhi" :key="z" :label="z" :value="z" />
-                </el-select>
-              </el-col>
-            </el-row>
-          </div>
-        </template>
-        <template v-else>
-          <div class="points-info">剩余点数：<span :class="{ warn: remainingPoints < 0 }">{{ remainingPoints }}</span></div>
-          <div class="attr-list">
-            <div class="attr-row" v-for="(item, key) in attrConfig" :key="key">
-              <div class="attr-emoji">{{ item.emoji }}</div>
-              <div class="attr-label">{{ item.label }}</div>
-              <div class="attr-slider-wrap"><el-slider v-model="form.attrs[key]" :min="0" :max="10" :step="1" :show-tooltip="false" @input="clampAttrs(key)" /></div>
-              <div class="attr-value">{{ form.attrs[key] }}</div>
-              <div class="attr-btns">
-                <el-button size="small" :icon="Minus" circle @click="adjAttr(key, -1)" :disabled="form.attrs[key] <= 0" />
-                <el-button size="small" :icon="Plus" circle @click="adjAttr(key, 1)" :disabled="remainingPoints <= 0" />
-              </div>
-            </div>
-          </div>
-        </template>
-        <div class="step-actions">
-          <el-button size="large" round @click="step = 'talents'">返回</el-button>
+          <el-button size="large" round @click="step = 'talents'" class="btn-back">返回</el-button>
           <el-button type="primary" size="large" round :disabled="!canCreate" @click="createAndEnter" :loading="creating" class="btn-main">开始人生</el-button>
         </div>
       </div>
@@ -191,7 +123,13 @@
             <div class="abh-attrs">
               <div v-for="(item, key) in currentAttrConfig" :key="key" class="abh-item">
                 <span class="abh-emoji">{{ item.emoji }}</span>
-                <el-progress :percentage="gameData.attrs[key] * 10" :stroke-width="10" :color="getAttrColor(gameData.attrs[key])" :format="() => gameData.attrs[key]" style="flex:1" />
+                <span class="abh-label">{{ item.label }}</span>
+                <span class="abh-value">{{ gameData.attrs[key] || 0 }}</span>
+              </div>
+              <div v-if="gameData.attrs.money !== undefined" class="abh-item">
+                <span class="abh-emoji">💵</span>
+                <span class="abh-label">金钱</span>
+                <span class="abh-value">{{ gameData.attrs.money || 0 }}</span>
               </div>
             </div>
             <div v-if="gameData.talents && gameData.talents.length" class="abh-talents">
@@ -301,7 +239,6 @@
       </div>
 
       <div v-if="step === 'leaderboard'" class="step-section step-leaderboard">
-        <div class="section-icon">🏆</div>
         <div class="section-title">人生排行榜</div>
         <div class="section-desc">看看其他人的人生故事</div>
         <div class="lb-filters">
@@ -347,7 +284,7 @@
           </div>
         </div>
         <div class="step-actions">
-          <el-button size="large" round @click="step = 'world'">返回</el-button>
+          <el-button size="large" round @click="step = 'world'" class="btn-back">返回</el-button>
         </div>
       </div>
 
@@ -402,7 +339,7 @@ import { ElMessage } from 'element-plus'
 import { Loading, Minus, Plus, Refresh } from '@element-plus/icons-vue'
 import {
   lifeDrawTalents, lifeRefreshTalent, lifeMidGameDraw, lifeMidGameSelect,
-  lifeCreateGame, lifeFinish, lifeRestart, getLeaderboard,
+  lifeCreateGame, lifeChoose, lifeFinish, lifeRestart, getLeaderboard,
 } from '../api'
 
 const tianGan = ['甲','乙','丙','丁','戊','己','庚','辛','壬','癸']
@@ -426,11 +363,11 @@ const worldIcons = { modern: '🏙️', xianxia: '⚔️', bazi: '☯️' }
 const rarityNames = { common: '普通', rare: '稀有', epic: '史诗' }
 function talentRarityText(t) { return rarityNames[t.rarity] || '普通' }
 
-const modernAttrConfig = { health: { label: '健康', emoji: '❤️' }, wealth: { label: '财富', emoji: '💰' }, intelligence: { label: '智慧', emoji: '🧠' }, family: { label: '家境', emoji: '🏠' }, appearance: { label: '颜值', emoji: '✨' } }
+const modernAttrConfig = { health: { label: '健康', emoji: '❤️' }, wealth: { label: '家境', emoji: '💰' }, intelligence: { label: '智慧', emoji: '🧠' }, social: { label: '人缘', emoji: '🏠' }, appearance: { label: '颜值', emoji: '✨' } }
 const xianxiaAttrConfig = { health: { label: '体质', emoji: '💪' }, strength: { label: '战力', emoji: '⚔️' }, intelligence: { label: '悟性', emoji: '🔮' }, luck: { label: '气运', emoji: '🍀' } }
 const baziAttrConfig = modernAttrConfig
 
-const allAttrLabels = { health: '健康', wealth: '财富', intelligence: '智慧', family: '家境', appearance: '颜值', money: '金钱', happiness: '幸福感', strength: '战力', luck: '气运' }
+const allAttrLabels = { health: '健康', wealth: '财富', intelligence: '智慧', social: '人缘', appearance: '颜值', money: '金钱', happiness: '幸福感', strength: '战力', luck: '气运' }
 
 const attrConfig = computed(() => form.world === 'xianxia' ? xianxiaAttrConfig : modernAttrConfig)
 const currentAttrConfig = computed(() => {
@@ -446,7 +383,7 @@ const decisionTimeline = computed(() => {
     return !plainPhrases.some(p => t.event.includes(p))
   })
 })
-const totalPoints = computed(() => form.world === 'xianxia' ? 20 : 15)
+const totalPoints = computed(() => form.world === 'xianxia' ? 12 : 15)
 const remainingPoints = computed(() => {
   if (form.world === 'bazi') return 0
   return totalPoints.value - Object.values(form.attrs).reduce((a, b) => a + b, 0)
@@ -494,9 +431,6 @@ const midDrawNegative = ref(false)
 const midDrawSelected = ref(null)
 const midDrawSelectedIdx = ref(-1)
 const midRefreshing = ref(-1)
-const mainlines = ref([])
-const selectedMainline = ref('')
-const mainlineLoading = ref(false)
 const streamText = ref('')
 const streamShowing = ref(false)
 const leaderboardData = ref([])
@@ -504,37 +438,24 @@ const leaderboardLoading = ref(false)
 const leaderboardWorld = ref('')
 const leaderboardSort = ref('score')
 
+function randomNickname() {
+  const surnames = ['张','李','王','刘','陈','杨','赵','黄','周','吴','徐','孙','胡','朱','高','林','何','郭','马','罗','梁','宋','郑','谢','韩','唐','冯','于','董','萧','程','曹','袁','邓','许','傅','沈','曾','彭','吕','苏','卢','蒋','蔡','贾','丁','魏','薛','叶','阎']
+  const maleNames = ['小明','小华','小强','小刚','小军','子涵','梓轩','浩然','子豪','雨泽','思源','博文','天翔','明哲','志远','思远','嘉豪','宇航','宇轩','锦程','昊天','星辰','清风','长安','无忧','逍遥','墨白','俊杰','伟强','建国','志强','文博','天宇','浩宇','子墨','一凡','泽宇','晨阳']
+  const femaleNames = ['小红','小美','小丽','小芳','小燕','欣怡','紫萱','雅琪','嘉怡','心怡','诗涵','若曦','若溪','晨曦','雨晴','可欣','佳琪','语嫣','清欢','秀英','芳华','静怡','婉婷','梦瑶','思琪','雪儿','月儿','小蝶','灵儿','紫薇','雅静','慧心','美玲','丽华']
+  const names = form.gender === '女' ? femaleNames : maleNames
+  form.nickname = surnames[Math.floor(Math.random() * surnames.length)] + names[Math.floor(Math.random() * names.length)]
+}
 function goToTalents() { step.value = 'talents'; drawnTalents.value = []; selectedTalent.value = null; selectedIdx.value = -1; drawRarity.value = ''; drawNegative.value = false }
 function goToAttrs() {
   if (form.world === 'xianxia') form.attrs = { health: 0, strength: 0, intelligence: 0, luck: 0 }
-  else if (form.world === 'modern') form.attrs = { health: 0, wealth: 0, intelligence: 0, family: 0, appearance: 0 }
+  else if (form.world === 'modern') form.attrs = { health: 0, wealth: 0, intelligence: 0, social: 0, appearance: 0 }
   step.value = 'attrs'
 }
-function adjAttr(key, delta) { const val = form.attrs[key] + delta; if (val < 0 || val > 10) return; if (delta > 0 && remainingPoints.value <= 0) return; form.attrs[key] = val }
+function adjAttr(key, delta) { const val = form.attrs[key] + delta; if (val < 0 || val > 5) return; if (delta > 0 && remainingPoints.value <= 0) return; form.attrs[key] = val }
 function clampAttrs(changedKey) { const keys = Object.keys(attrConfig.value); let total = keys.reduce((s, k) => s + form.attrs[k], 0); if (total <= totalPoints.value) return; if (changedKey && form.attrs[changedKey] > 0) { form.attrs[changedKey] -= (total - totalPoints.value); if (form.attrs[changedKey] < 0) form.attrs[changedKey] = 0 } }
 function handleCardClick(idx) { if (!drawnTalents.value[idx].revealed) drawnTalents.value[idx].revealed = true; else selectedIdx.value = idx }
-function handleRevealFate() { if (selectedIdx.value >= 0) selectedTalent.value = { ...drawnTalents.value[selectedIdx.value] } }
+function handleRevealFate() { if (selectedIdx.value >= 0) { selectedTalent.value = { ...drawnTalents.value[selectedIdx.value] }; goToAttrs() } }
 function getAttrColor(val) { if (val >= 8) return '#67c23a'; if (val >= 5) return '#409eff'; if (val >= 3) return '#e6a23c'; return '#f56c6c' }
-
-async function fetchMainlines() {
-  mainlineLoading.value = true
-  try {
-    const res = await getMainlines(form.world)
-    if (res.code === 200) {
-      mainlines.value = [
-        { name: '综合体验', icon: '🌟', desc: '全面发展，体验各种人生事件' },
-        ...res.data.mainlines
-      ]
-    }
-  } catch (e) { ElMessage.error('获取主线失败') }
-  mainlineLoading.value = false
-}
-
-async function goToMainline() {
-  step.value = 'mainline'
-  selectedMainline.value = '综合体验'
-  await fetchMainlines()
-}
 
 async function doDrawTalents() {
   drawing.value = true
@@ -558,9 +479,10 @@ async function refreshCard(idx) {
 }
 
 async function createAndEnter() {
+  if (!form.nickname) randomNickname()
   creating.value = true
   try {
-    const data = { world: form.world, gender: form.gender, nickname: form.nickname, talents: selectedTalent.value ? [{ name: selectedTalent.value.name, rarity: selectedTalent.value.rarity, desc: selectedTalent.value.desc }] : [], mainline: selectedMainline.value === '综合体验' ? '' : selectedMainline.value }
+    const data = { world: form.world, gender: form.gender, nickname: form.nickname, talents: selectedTalent.value ? [{ name: selectedTalent.value.name, rarity: selectedTalent.value.rarity, desc: selectedTalent.value.desc }] : [], mainline: '' }
     if (form.world === 'bazi') data.bazi = { ...form.bazi }
     else data.attrs = { ...form.attrs }
     const res = await lifeCreateGame(data)
@@ -594,14 +516,14 @@ async function createAndEnter() {
 async function startGame() {
   choosing.value = true
   try {
-    const prevLen = gameData.value.timeline.length
+    const prevLen = (gameData.value.timeline || []).length
     const res = await lifeChoose({ gameId: gameData.value.gameId, choiceId: 'start' })
     if (res.code === 200) {
       gameStarted.value = true; lastResult.value = res.data; gameData.value.attrs = res.data.attrs; gameData.value.age = res.data.age; gameData.value.timeline = res.data.timeline || gameData.value.timeline
       if (res.data.isFinished) { currentEvent.value = null; step.value = 'ending'; ending.value = { finalAttrs: res.data.attrs, timeline: gameData.value.timeline, ending: {} }; endingLoading.value = true; try { const finRes = await lifeFinish({ gameId: gameData.value.gameId }); if (finRes.code === 200) ending.value = finRes.data } catch (e) {} endingLoading.value = false }
-      else { buildPendingItems(res.data, prevLen); revealNext() }
+      else { feedItems.value.push({ type: 'log', age: 0, text: `出生：${background.value}`, attrChange: {} }); buildPendingItems(res.data, prevLen); revealNext() }
     } else ElMessage.error(res.msg || '启动失败')
-  } catch (e) { ElMessage.error('启动失败') }
+  } catch (e) { ElMessage.error('启动失败：' + (e.message || '网络错误')) }
   choosing.value = false
 }
 
@@ -712,33 +634,61 @@ function getRankIcon(idx) {
 </script>
 
 <style scoped>
-.life-page { min-height: 100vh; height: 100%; background: linear-gradient(135deg, #f8fafc 0%, #eef2ff 50%, #e0e7ff 100%); padding: 0; width: 100%; position: relative; }
+.life-page { min-height: 100vh; height: 100%; background: linear-gradient(135deg, #f8fafc 0%, #eef2ff 50%, #e0e7ff 100%); padding: 0; width: 100%; position: relative; font-family: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'WenQuanYi Micro Hei', sans-serif; }
 .life-page::before { content: ''; position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: url("data:image/svg+xml,%3Csvg width='60' height='60' viewBox='0 0 60 60' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' fill-rule='evenodd'%3E%3Cg fill='%236366f1' fill-opacity='0.03'%3E%3Cpath d='M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E"); pointer-events: none; }
 .life-container { max-width: 960px; margin: 0 auto; padding: 36px 32px; display: flex; align-items: flex-start; justify-content: center; position: relative; z-index: 1; }
-.step-section { width: 100%; text-align: center; padding-top: 0; }
-.section-icon { font-size: 64px; margin-bottom: 20px; }
-.section-title { font-size: 36px; font-weight: 800; color: #1e293b; margin-bottom: 24px; }
-.section-desc { font-size: 18px; color: #64748b; margin-bottom: 40px; }
-.nickname-row { display: flex; justify-content: center; margin-bottom: 32px; }
-.nickname-row :deep(.el-input__wrapper) { border-radius: 12px; }
-.world-cards { display: flex; gap: 24px; justify-content: center; margin-bottom: 40px; flex-wrap: wrap; }
-.world-card { width: 220px; padding: 40px 24px; border-radius: 20px; background: #fff; border: 2px solid #e2e8f0; cursor: pointer; transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1); box-shadow: 0 1px 3px rgba(0,0,0,0.04); }
-.world-card:hover { border-color: #a5b4fc; transform: translateY(-8px) scale(1.02); box-shadow: 0 20px 40px rgba(99,102,241,0.15); }
-.world-card.selected { border-color: #6366f1; background: #f5f3ff; box-shadow: 0 20px 40px rgba(99,102,241,0.2); transform: translateY(-4px); }
-.world-icon { font-size: 56px; margin-bottom: 16px; }
-.world-name { font-size: 22px; font-weight: 700; color: #1e293b; margin-bottom: 10px; }
-.world-desc { font-size: 15px; color: #64748b; }
-.step-actions { display: flex; gap: 14px; justify-content: center; margin-top: 48px; flex-wrap: wrap; }
-.btn-main { min-width: 200px; background: linear-gradient(135deg, #6366f1, #4f46e5) !important; border: none !important; font-weight: 700; font-size: 18px; padding: 14px 36px; box-shadow: 0 8px 24px rgba(99,102,241,0.3); transition: all 0.3s; }
-.btn-main:hover { transform: translateY(-2px); box-shadow: 0 12px 32px rgba(99,102,241,0.4); }
+.step-section { width: 460px; min-height: 900px; text-align: center; padding-top: 0; box-sizing: border-box; border: 1px solid #e2e8f0; border-radius: 20px; background: #fff; padding: 32px 24px; position: relative; display: flex; flex-direction: column; box-shadow: 0 4px 24px rgba(0,0,0,0.04); }
+.step-section .step-actions { margin-top: auto; }
+.section-title { font-size: 28px; font-weight: 800; color: #1e293b; margin-bottom: 16px; letter-spacing: 1px; }
+.section-desc { font-size: 15px; color: #94a3b8; margin-bottom: 32px; line-height: 1.6; }
+.nickname-row { display: flex; justify-content: center; margin-bottom: 24px; gap: 8px; }
+.nickname-row :deep(.el-input__wrapper) { border-radius: 10px; }
+.world-cards { display: grid; grid-template-columns: repeat(2, 180px); gap: 16px; justify-content: center; margin-bottom: 32px; }
+.world-card { padding: 20px 12px; border-radius: 14px; background: #fff; border: 2px solid #f1f5f9; cursor: pointer; transition: all 0.3s ease; box-shadow: 0 2px 8px rgba(0,0,0,0.04); box-sizing: border-box; }
+.world-card:hover { border-color: #a5b4fc; transform: translateY(-4px); box-shadow: 0 12px 28px rgba(99,102,241,0.15); }
+.world-card.selected { border-color: #6366f1; background: linear-gradient(135deg, #f5f3ff, #ede9fe); box-shadow: 0 12px 28px rgba(99,102,241,0.2); transform: translateY(-2px); }
+.world-icon { font-size: 36px; margin-bottom: 8px; }
+.world-name { font-size: 16px; font-weight: 700; color: #1e293b; margin-bottom: 4px; }
+.world-desc { font-size: 12px; color: #94a3b8; }
+.step-actions { display: flex; gap: 12px; justify-content: center; margin-top: 48px; }
+.btn-main { min-width: 160px; background: linear-gradient(135deg, #6366f1, #4f46e5) !important; border: none !important; font-weight: 600; font-size: 15px; padding: 12px 28px; box-shadow: 0 4px 16px rgba(99,102,241,0.3); transition: all 0.3s; letter-spacing: 0.5px; }
+.btn-back { min-width: 160px; background: #fff !important; border: 1.5px solid #e2e8f0 !important; font-weight: 600; font-size: 15px; padding: 12px 28px; box-shadow: 0 2px 8px rgba(0,0,0,0.04); transition: all 0.3s; color: #64748b; }
+.btn-main:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(99,102,241,0.4); }
+.btn-back:hover { border-color: #a5b4fc !important; color: #6366f1 !important; }
 .btn-main:disabled { opacity: 0.5; transform: none; box-shadow: none; }
-.talent-cards { display: flex; gap: 24px; justify-content: center; margin: 32px 0; flex-wrap: wrap; min-height: 320px; padding-top: 20px; }
-.talent-card-wrapper { display: flex; flex-direction: column; align-items: center; gap: 12px; transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1); position: relative; }
-.talent-card-wrapper.selected { transform: translateY(-12px) scale(1.02); }
-.talent-card-wrapper.selected .talent-card-flip { box-shadow: 0 0 0 2px #fff, 0 0 0 4px #6366f1, 0 0 20px rgba(99,102,241,0.4), 0 20px 60px rgba(99,102,241,0.2); }
-.talent-card-wrapper.selected::after { content: '✓'; position: absolute; top: -8px; right: -8px; width: 28px; height: 28px; background: linear-gradient(135deg, #6366f1, #4f46e5); color: #fff; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 700; box-shadow: 0 4px 12px rgba(99,102,241,0.4); z-index: 10; }
-.card-refresh-btn { margin-top: 4px; }
-.card-refresh-btn .el-button { background: linear-gradient(135deg, #f5f3ff, #eef2ff); border-color: #c4b5fd; color: #6366f1; font-weight: 600; }
+.talent-list { display: flex; flex-direction: column; gap: 30px; margin: 20px 0; flex: 1; }
+.talent-card-item { padding: 16px 20px; border-radius: 14px; border: 2px solid #e2e8f0; background: #fff; cursor: pointer; transition: all 0.3s; text-align: center; position: relative; height: 150px; display: flex; flex-direction: column; align-items: center; justify-content: center; box-sizing: border-box; overflow: hidden; }
+.talent-card-item.revealed { background: #fff; }
+.talent-card-item.selected { box-shadow: 0 4px 16px rgba(99,102,241,0.2); transform: translateY(-2px); }
+.talent-card-item:not(.revealed) { background: linear-gradient(135deg, #f5f3ff, #ede9fe); border-color: #c4b5fd; }
+.talent-card-item:not(.revealed):hover { transform: translateY(-2px); box-shadow: 0 8px 20px rgba(99,102,241,0.15); border-color: #a78bfa; }
+.talent-card-item:not(.revealed)::before { content: ''; position: absolute; top: -50%; left: -50%; width: 200%; height: 200%; background: radial-gradient(circle, rgba(139,92,246,0.08) 0%, transparent 60%); animation: card-glow 3s ease-in-out infinite; pointer-events: none; }
+@keyframes card-glow { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(10%, 10%); } }
+.talent-card-item .card-mystery { font-size: 28px; margin-bottom: 6px; color: #6366f1; animation: icon-float 2s ease-in-out infinite; }
+.talent-card-item .card-mystery-text { font-size: 13px; color: #8b5cf6; letter-spacing: 2px; }
+@keyframes icon-float { 0%, 100% { transform: translateY(0) scale(1); } 50% { transform: translateY(-4px) scale(1.1); } }
+.talent-card-item.revealed.common { border-color: #94a3b8; background: linear-gradient(135deg, #f8fafc, #f1f5f9); }
+.talent-card-item.revealed.rare { border-color: #f59e0b; background: linear-gradient(135deg, #fffbeb, #fef3c7); box-shadow: 0 0 20px rgba(245,158,11,0.15); }
+.talent-card-item.revealed.rare::before { content: ''; position: absolute; top: 0; left: -100%; width: 300%; height: 100%; background: linear-gradient(90deg, transparent, rgba(255,215,0,0.1), rgba(255,255,255,0.2), rgba(255,215,0,0.1), transparent); animation: flow-light 3s linear infinite; pointer-events: none; }
+@keyframes flow-light { 0% { transform: translateX(-33%); } 100% { transform: translateX(33%); } }
+.talent-card-item.revealed.epic { border-color: #a855f7; background: linear-gradient(135deg, #fdf4ff, #fae8ff, #f5f3ff, #ede9fe, #fdf4ff); background-size: 200% 200%; animation: epic-bg 4s ease infinite; box-shadow: 0 0 24px rgba(168,85,247,0.2); }
+@keyframes epic-bg { 0%, 100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
+.talent-card-item.revealed.epic::before { content: ''; position: absolute; top: 0; left: -100%; width: 300%; height: 100%; background: linear-gradient(90deg, transparent, rgba(168,85,247,0.1), rgba(236,72,153,0.15), rgba(168,85,247,0.1), transparent); animation: flow-light 2.5s linear infinite; pointer-events: none; }
+.talent-card-item.revealed.neg-common { border-color: #ef4444; background: linear-gradient(135deg, #fef2f2, #fecaca); }
+.talent-card-item.revealed.neg-rare { border-color: #dc2626; background: linear-gradient(135deg, #fef2f2, #fee2e2); box-shadow: 0 0 20px rgba(220,38,38,0.15); }
+.talent-card-item.revealed.neg-rare::before { content: ''; position: absolute; top: 0; left: -100%; width: 300%; height: 100%; background: linear-gradient(90deg, transparent, rgba(220,38,38,0.1), rgba(255,215,0,0.1), rgba(220,38,38,0.1), transparent); animation: flow-light 3s linear infinite; pointer-events: none; }
+.talent-card-item.revealed.neg-epic { border-color: #991b1b; background: linear-gradient(135deg, #1a0000, #450a0a, #5c1010, #450a0a, #1a0000); background-size: 200% 200%; animation: epic-bg 4s ease infinite; box-shadow: 0 0 30px rgba(153,27,27,0.3); }
+.talent-card-item.revealed.neg-epic::before { content: ''; position: absolute; top: 0; left: -100%; width: 300%; height: 100%; background: linear-gradient(90deg, transparent, rgba(239,68,68,0.15), rgba(255,215,0,0.08), rgba(239,68,68,0.15), transparent); animation: flow-light 2.5s linear infinite; pointer-events: none; }
+.talent-card-item.revealed.neg-epic .talent-name { color: #fca5a5; }
+.talent-card-item.revealed.neg-epic .talent-desc { color: #fecaca; }
+.talent-card-item.revealed.neg-epic .talent-rarity-tag { background: linear-gradient(135deg, #dc2626, #991b1b); color: #fff; }
+.talent-card-item.revealed { animation: card-reveal 0.4s ease; }
+@keyframes card-reveal { from { transform: scale(0.95); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+.talent-result { margin: 24px 0; flex: 1; display: flex; align-items: center; justify-content: center; }
+.talent-card-final { padding: 24px; border-radius: 14px; text-align: center; width: 100%; box-sizing: border-box; }
+.draw-hint { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #94a3b8; }
+.draw-hint-icon { font-size: 48px; margin-bottom: 12px; }
+.draw-hint p { font-size: 16px; margin: 0; }
 .talent-card-flip { width: 200px; height: 280px; perspective: 1000px; cursor: pointer; position: relative; border-radius: 20px; transform-style: preserve-3d; transition: box-shadow 0.4s cubic-bezier(0.4, 0, 0.2, 1), transform 0.4s cubic-bezier(0.4, 0, 0.2, 1); }
 .talent-card-flip .tc-front, .talent-card-flip .tc-back { width: 100%; height: 100%; border-radius: 20px; display: flex; flex-direction: column; backface-visibility: hidden; position: absolute; top: 0; left: 0; transition: transform 0.8s cubic-bezier(0.4, 0, 0.2, 1); box-sizing: border-box; overflow: hidden; transform-style: flat; }
 .talent-card-flip .tc-back .card-top { height: 25%; display: flex; align-items: center; justify-content: center; padding-top: 10px; }
@@ -761,20 +711,29 @@ function getRankIcon(idx) {
 .talent-card-flip.flipped .tc-front { transform: rotateY(-180deg); }
 .talent-card-flip.flipped .tc-back { transform: rotateY(0deg); }
 .talent-card-wrapper:not(.selected):hover .talent-card-flip.flipped .tc-back { transform: rotateY(0deg) translateY(-8px) scale(1.02); box-shadow: 0 16px 48px rgba(0,0,0,0.15); }
-.tc-back.common { background: linear-gradient(135deg, #9ca3af, #6b7280); border: 2px solid #9ca3af; }
-.tc-back.rare { background: linear-gradient(135deg, #fcd34d, #f59e0b, #b45309, #f59e0b); border: 2px solid #fbbf24; box-shadow: 0 0 24px rgba(251,191,36,0.5); position: relative; overflow: hidden; }
-.tc-back.rare::before { content: ''; position: absolute; top: -50%; left: -50%; width: 200%; height: 200%; background: radial-gradient(circle, rgba(255,255,255,0.4) 0%, transparent 60%); animation: rare-glow 2s ease-in-out infinite; pointer-events: none; }
-@keyframes rare-glow { 0%, 100% { transform: translate(0, 0); opacity: 0.5; } 50% { transform: translate(10%, 10%); opacity: 1; } }
-.tc-back.epic { background: linear-gradient(160deg, #8b5cf6 0%, #ec4899 40%, #ffffff 100%); border: 2px solid #d8b4fe; box-shadow: 0 0 30px rgba(168,85,247,0.5); position: relative; overflow: hidden; }
-.tc-back.epic::before { content: ''; position: absolute; top: -50%; left: -50%; width: 200%; height: 200%; background: linear-gradient(to bottom right, transparent 40%, rgba(255,255,255,0.3) 45%, rgba(255,255,255,0.6) 50%, rgba(255,255,255,0.3) 55%, transparent 60%); animation: epic-shine 3s ease-in-out infinite; pointer-events: none; }
-@keyframes epic-shine { 0% { transform: translateX(-100%) translateY(-100%) rotate(30deg); } 100% { transform: translateX(100%) translateY(100%) rotate(30deg); } }
-.tc-back.neg-common { background: linear-gradient(160deg, #4a1c1c 0%, #6b2c2c 50%, #3d1515 100%); border: 2px solid #8b3a3a; box-shadow: 0 4px 20px rgba(139,58,58,0.3); }
-.tc-back.neg-rare { background: linear-gradient(160deg, #2d0a0a 0%, #7f1d1d 35%, #4a0e0e 70%, #1a0505 100%); border: 2px solid #dc2626; box-shadow: 0 0 30px rgba(220,38,38,0.4), inset 0 0 15px rgba(220,38,38,0.1); position: relative; overflow: hidden; }
-.tc-back.neg-epic { background: linear-gradient(160deg, #0a0000 0%, #450a0a 25%, #7f1d1d 50%, #450a0a 75%, #0a0000 100%); border: 2px solid #f87171; box-shadow: 0 0 40px rgba(248,113,113,0.5), 0 0 80px rgba(220,38,38,0.2), inset 0 0 30px rgba(185,28,28,0.3); position: relative; overflow: hidden; }
-.talent-rarity-tag { font-size: 11px; color: rgba(255,255,255,0.95); margin-bottom: 8px; letter-spacing: 3px; font-weight: 600; text-shadow: 0 2px 4px rgba(0,0,0,0.4); padding: 3px 10px; background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.2); border-radius: 4px; backdrop-filter: blur(4px); }
-.talent-name { font-size: 24px; font-weight: 800; color: #fff; text-shadow: 0 2px 8px rgba(0,0,0,0.4); letter-spacing: 1px; text-align: center; }
-.talent-desc { font-size: 13px; color: rgba(255,255,255,0.92); line-height: 1.6; text-shadow: 0 1px 3px rgba(0,0,0,0.3); text-align: center; padding: 0 10px; margin-top: auto; }
-.draw-hint { color: #94a3b8; font-size: 18px; padding: 48px; }
+.card-refresh-btn { margin-top: 8px; height: 28px; }
+.card-refresh-btn .el-button { background: #f5f3ff !important; border-color: #c4b5fd !important; color: #6366f1 !important; font-weight: 600; }
+.talent-rarity-tag { display: inline-block; font-size: 11px; font-weight: 600; letter-spacing: 1px; padding: 2px 8px; border-radius: 4px; margin-bottom: 8px; }
+.talent-name { font-size: 18px; font-weight: 700; color: #1e293b; margin-bottom: 6px; }
+.talent-desc { font-size: 13px; color: #64748b; line-height: 1.6; }
+.talent-card-final .talent-rarity-tag { font-size: 13px; padding: 4px 12px; }
+.talent-card-final .talent-name { font-size: 22px; margin-bottom: 10px; }
+.talent-card-final .talent-desc { font-size: 15px; }
+.talent-card-final.common { background: linear-gradient(135deg, #f1f5f9, #e2e8f0); border: 2px solid #94a3b8; }
+.talent-card-final.rare { background: linear-gradient(135deg, #fef3c7, #fde68a); border: 2px solid #f59e0b; }
+.talent-card-final.epic { background: linear-gradient(135deg, #ede9fe, #ddd6fe); border: 2px solid #8b5cf6; }
+.talent-card-final.neg-common { background: linear-gradient(135deg, #fef2f2, #fecaca); border: 2px solid #ef4444; }
+.talent-card-final.neg-rare { background: linear-gradient(135deg, #fef2f2, #fca5a5); border: 2px solid #dc2626; }
+.talent-card-final.neg-epic { background: linear-gradient(135deg, #fef2f2, #f87171); border: 2px solid #b91c1c; }
+.talent-card-item .talent-rarity-tag { background: #f1f5f9; color: #64748b; }
+.talent-card-item.revealed.common .talent-rarity-tag { background: linear-gradient(135deg, #94a3b8, #64748b); color: #fff; }
+.talent-card-item.revealed.rare .talent-rarity-tag { background: linear-gradient(135deg, #f59e0b, #d97706); color: #fff; }
+.talent-card-item.revealed.epic .talent-rarity-tag { background: linear-gradient(135deg, #ec4899, #a855f7); color: #fff; }
+.talent-card-item.revealed.neg-common .talent-rarity-tag { background: linear-gradient(135deg, #ef4444, #dc2626); color: #fff; }
+.talent-card-item.revealed.neg-rare .talent-rarity-tag { background: linear-gradient(135deg, #dc2626, #b91c1c); color: #fff; }
+.talent-card-item.revealed.neg-epic .talent-rarity-tag { background: linear-gradient(135deg, #7f1d1d, #450a0a); color: #fca5a5; }
+.talent-card-item.revealed { animation: card-reveal 0.4s ease; }
+@keyframes card-reveal { from { transform: scale(0.95); opacity: 0.5; } to { transform: scale(1); opacity: 1; } }
 .talent-bar { display: flex; align-items: center; gap: 12px; justify-content: center; margin-bottom: 28px; flex-wrap: wrap; }
 .talent-bar-label { font-size: 18px; color: #64748b; }
 .gender-row { display: flex; align-items: center; gap: 24px; justify-content: center; margin-bottom: 32px; }
@@ -784,21 +743,23 @@ function getRankIcon(idx) {
 .bazi-label { font-size: 16px; color: #64748b; text-align: right; padding-top: 12px; }
 .points-info { font-size: 20px; color: #6366f1; margin-bottom: 28px; font-weight: 600; }
 .points-info .warn { color: #ef4444; }
-.attr-list { max-width: 560px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+.attr-list { width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
 .attr-row { display: flex; align-items: center; gap: 14px; }
 .attr-emoji { font-size: 28px; width: 40px; text-align: center; }
 .attr-label { font-size: 18px; color: #334155; width: 56px; text-align: right; font-weight: 500; }
-.attr-slider-wrap { flex: 1; }
+.attr-slider-wrap { flex: 1; min-width: 0; }
 .attr-value { font-size: 24px; font-weight: 800; color: #6366f1; width: 36px; text-align: center; }
 .attr-btns { display: flex; gap: 8px; }
-.step-playing { display: flex; flex-direction: column; min-height: calc(100vh - 72px); }
+.step-playing { display: flex; flex-direction: column; }
 .game-top-bar { padding-top: 12px; padding-bottom: 4px; background: linear-gradient(135deg, #f8fafc 0%, #eef2ff 50%, #e0e7ff 100%); }
-.game-header { display: flex; justify-content: space-between; align-items: center; background: #fff; border-radius: 16px; padding: 18px 28px; margin-bottom: 16px; border: 1px solid #e2e8f0; box-shadow: 0 1px 3px rgba(0,0,0,0.04); }
+.game-header { display: flex; justify-content: space-between; align-items: center; background: #fff; border-radius: 16px; padding: 18px 28px; margin-bottom: 12px; border: 1px solid #e2e8f0; box-shadow: 0 1px 3px rgba(0,0,0,0.04); }
 .game-info { display: flex; align-items: center; gap: 12px; }
-.attr-bar-horizontal { background: #fff; border-radius: 16px; padding: 16px 24px; margin-bottom: 16px; border: 1px solid #e2e8f0; box-shadow: 0 1px 3px rgba(0,0,0,0.04); }
-.abh-attrs { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
-.abh-item { display: flex; align-items: center; gap: 8px; min-width: 160px; }
-.abh-emoji { font-size: 18px; }
+.attr-bar-horizontal { background: #fff; border-radius: 16px; padding: 16px 24px; margin-bottom: 0; border: 1px solid #e2e8f0; box-shadow: 0 1px 3px rgba(0,0,0,0.04); }
+.abh-attrs { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.abh-item { display: flex; align-items: center; gap: 4px; }
+.abh-emoji { font-size: 16px; }
+.abh-label { font-size: 12px; color: #64748b; }
+.abh-value { font-size: 16px; font-weight: 700; color: #6366f1; min-width: 20px; text-align: center; }
 .abh-item :deep(.el-progress) { flex: 1; }
 .abh-item :deep(.el-progress__text) { font-size: 14px !important; color: #6366f1; }
 .abh-item :deep(.el-progress-bar__outer) { background: #f1f5f9; }
@@ -816,11 +777,11 @@ function getRankIcon(idx) {
 .feed-list { padding: 24px; }
 .feed-item { margin-bottom: 24px; animation: fadeInUp 0.5s ease; }
 @keyframes fadeInUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
-.feed-entry { padding: 18px 22px; background: #f8fafc; border-radius: 14px; border-left: 4px solid #6366f1; }
+.feed-entry { padding: 18px 22px; background: #f8fafc; border-radius: 14px; border-left: 4px solid #6366f1; width: 100%; box-sizing: border-box; }
 .feed-age { font-size: 14px; color: #6366f1; font-weight: 700; margin-bottom: 8px; text-transform: uppercase; letter-spacing: 1px; }
 .feed-text { font-size: 16px; color: #334155; line-height: 1.8; }
 .feed-changes { margin-top: 12px; display: flex; gap: 10px; flex-wrap: wrap; }
-.feed-event-block { padding: 22px; background: linear-gradient(135deg, #f5f3ff, #eef2ff); border-radius: 16px; border: 1px solid #e0e7ff; }
+.feed-event-block { padding: 22px; background: linear-gradient(135deg, #f5f3ff, #eef2ff); border-radius: 16px; border: 1px solid #e0e7ff; width: 100%; box-sizing: border-box; }
 .feed-continue { text-align: center; color: #94a3b8; font-size: 16px; padding: 20px; animation: pulse-hint 2s ease-in-out infinite; }
 .feed-choice { display: flex; align-items: center; gap: 14px; justify-content: flex-end; animation: fadeInUp 0.4s ease; }
 .choice-bubble { display: inline-block; background: linear-gradient(135deg, #6366f1, #4f46e5); color: #fff; padding: 10px 20px; border-radius: 16px 16px 4px 16px; font-size: 15px; font-weight: 600; max-width: 80%; word-break: break-all; box-shadow: 0 4px 12px rgba(99,102,241,0.3); }
@@ -882,61 +843,26 @@ function getRankIcon(idx) {
 :deep(.el-slider__bar) { background: linear-gradient(135deg, #6366f1, #4f46e5) !important; }
 :deep(.el-slider__button) { border-color: #6366f1 !important; background: #fff !important; }
 @media (max-width: 640px) {
-  .life-container { padding: 20px 16px; }
-  .section-icon { font-size: 48px; }
-  .section-title { font-size: 24px; margin-bottom: 16px; }
-  .section-desc { font-size: 15px; margin-bottom: 24px; }
-  .world-cards { gap: 16px; }
-  .world-card { width: 100%; padding: 24px 20px; }
+  .life-container { padding: 12px 8px; }
+  .step-section { width: 100%; min-height: auto; padding: 20px 16px; }
+  .section-title { font-size: 24px; margin-bottom: 12px; }
+  .section-desc { font-size: 14px; margin-bottom: 20px; }
+  .world-cards { grid-template-columns: repeat(2, 1fr); gap: 12px; }
+  .world-card { width: 100%; padding: 20px 12px; }
   .world-icon { font-size: 40px; }
   .world-name { font-size: 18px; }
-  .talent-cards { gap: 12px; min-height: auto; padding-top: 10px; }
-  .talent-card-flip { width: 100px; height: 140px; }
-  .talent-name { font-size: 14px; }
-  .talent-desc { font-size: 10px; }
-  .talent-rarity-tag { font-size: 9px; letter-spacing: 1px; padding: 2px 6px; }
-  .talent-cards-selected { margin: 24px 0; }
-  .talent-selected-card { width: 120px; height: 168px; transform: scale(1); }
-  .attr-row { flex-wrap: wrap; gap: 8px; }
-  .attr-emoji { font-size: 22px; width: 32px; }
-  .attr-label { font-size: 14px; width: 48px; }
-  .attr-value { font-size: 18px; width: 30px; }
-  .attr-slider-wrap { min-width: 120px; }
-  .attr-btns { flex-wrap: wrap; }
-  .gender-row { flex-wrap: wrap; gap: 12px; }
-  .bazi-label { font-size: 13px; text-align: center; padding-top: 8px; }
-  .bazi-title { font-size: 17px; }
-  .game-header { padding: 14px 20px; flex-wrap: wrap; gap: 8px; }
-  .game-info { flex-wrap: wrap; }
-  .abh-attrs { flex-direction: column; gap: 10px; }
-  .abh-item { min-width: unset; width: 100%; }
-  .panel { padding: 16px; }
-  .intro-panel .background-text { max-height: 200px; }
-  .event-title { font-size: 20px; }
-  .event-desc { font-size: 15px; }
-  .choice-btn { padding: 14px 18px; font-size: 15px; }
-  .ending-card { padding: 32px 20px; }
-  .ending-icon { font-size: 48px; }
-  .ending-title { font-size: 24px; }
-  .ending-name { font-size: 18px; }
-  .score-num { font-size: 40px; }
-  .score-unit { font-size: 18px; }
-  .ending-summary { font-size: 15px; }
-  .ending-personality { font-size: 14px; padding: 16px; }
-  .final-attrs { gap: 10px; }
-  .fa-item { font-size: 14px; padding: 10px 14px; }
-  .fa-emoji { font-size: 18px; }
-  .btn-main { min-width: unset; width: 100%; font-size: 16px; padding: 12px 24px; }
-  .btn-leaderboard { width: 100%; }
-  .lb-item { flex-wrap: wrap; padding: 16px; }
-  .lb-rank { font-size: 22px; min-width: 36px; }
-  .lb-title { font-size: 16px; }
-  .lb-stats { gap: 10px; }
-  .lb-score-num { font-size: 24px; }
-  .feed-encounter { padding: 14px 16px; }
-  .encounter-icon { font-size: 28px; }
-  .encounter-name { font-size: 16px; }
-  .step-actions { margin-top: 32px; flex-direction: column; align-items: stretch; }
+  .step-actions { margin-top: auto; flex-direction: row; justify-content: center; padding-top: 20px; }
+  .step-actions .btn-main { flex: 1; font-size: 15px; padding: 12px 16px; }
+  .step-actions .btn-back { flex: 1; font-size: 15px; padding: 12px 16px; }
+  .talent-card-item { height: 130px; padding: 14px 16px; }
+  .talent-card-item .card-mystery { font-size: 24px; }
+  .talent-card-item .card-mystery-text { font-size: 12px; }
+  .talent-card-item .talent-name { font-size: 16px; }
+  .talent-card-item .talent-desc { font-size: 13px; }
+  .talent-card-item .talent-rarity-tag { font-size: 11px; }
+  .talent-card-final { padding: 20px; }
+  .talent-card-final .talent-name { font-size: 20px; }
+  .talent-card-final .talent-desc { font-size: 14px; }
   .stream-loading-bar { font-size: 14px; padding: 12px 16px; }
   .mid-draw-panel { padding: 20px 16px; width: 95%; }
   .mid-draw-cards { gap: 8px; flex-wrap: wrap; justify-content: center; }
@@ -957,8 +883,10 @@ function getRankIcon(idx) {
 .mainline-icon { font-size: 48px; margin-bottom: 12px; }
 .mainline-name { font-size: 18px; font-weight: 700; color: #1e293b; margin-bottom: 8px; }
 .mainline-desc { font-size: 14px; color: #64748b; }
-.btn-leaderboard { background: #fff !important; border: 2px solid #f59e0b !important; color: #f59e0b !important; font-weight: 700; }
+.btn-leaderboard { background: #fff !important; border: 2px solid #f59e0b !important; color: #f59e0b !important; font-weight: 700; min-width: 200px; font-size: 18px; padding: 14px 36px; box-sizing: border-box; }
 .btn-leaderboard:hover { background: #fffbeb !important; }
+.lb-badge { position: absolute; top: 16px; right: 16px; padding: 6px 14px; background: linear-gradient(135deg, #f59e0b, #d97706); border-radius: 20px; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600; color: #fff; cursor: pointer; box-shadow: 0 2px 8px rgba(245,158,11,0.3); z-index: 10; transition: all 0.3s; letter-spacing: 0.5px; }
+.lb-badge:hover { transform: scale(1.1); box-shadow: 0 6px 20px rgba(245,158,11,0.5); }
 .lb-filters { display: flex; gap: 12px; justify-content: center; margin-bottom: 28px; flex-wrap: wrap; }
 .lb-empty { text-align: center; color: #94a3b8; font-size: 18px; padding: 60px 0; }
 .lb-list { display: flex; flex-direction: column; gap: 14px; margin-bottom: 32px; }

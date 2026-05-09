@@ -27,6 +27,7 @@ class LifeGame(Base):
     user_id = Column(Integer, nullable=True)
     nickname = Column(String(50), nullable=True)
     life_state = Column(JSON, nullable=True)
+    category_weights = Column(JSON, nullable=True)
     mid_game_draws = Column(JSON)
     mainline = Column(String(50), nullable=True)
     created_at = Column(String(30))

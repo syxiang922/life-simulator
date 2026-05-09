@@ -3,6 +3,7 @@ import json
 import httpx
 import re
 from config import settings
+from log_service import send_log
 
 TALENTS = {
     "modern": {
@@ -335,46 +336,94 @@ PLAIN_EVENTS = {
         {"age": [1, 2, 3], "text": "学会了走路，在家里到处乱跑，摔了好几跤但乐此不疲。", "attr": {"health": 1}},
         {"age": [1, 2, 3], "text": "夜里经常哭闹，爸妈轮流哄你，家里的黑眼圈越来越重。", "attr": {"family": -1}},
         {"age": [1, 2, 3], "text": "第一次叫出\"妈妈\"，全家人高兴得不得了。", "attr": {"family": 1}},
+        {"age": [1, 2, 3], "text": "学会了用勺子自己吃饭，虽然掉了一半但很有成就感。", "attr": {}},
+        {"age": [1, 2, 3], "text": "邻居家的小朋友来家里做客，你们一起玩积木。", "attr": {}},
         {"age": [2, 3, 4], "text": "对家里的猫特别感兴趣，每天追着它满屋跑。", "attr": {"health": 1}},
         {"age": [2, 3, 4], "text": "生了一场小感冒，在医院住了一周，打针哭得撕心裂肺。", "attr": {"health": -1}},
+        {"age": [2, 3, 4], "text": "跟着动画片学会了几个简单的词，天天嘴里念叨着。", "attr": {"intelligence": 1}},
+        {"age": [2, 3, 4], "text": "第一次去公园玩滑梯，爬上去又滑下来，乐此不疲。", "attr": {"health": 1}},
         {"age": [3, 4, 5], "text": "上了幼儿园，第一天哭着不肯松手，后来却不愿回家了。", "attr": {}, "requires": ["in_school"]},
         {"age": [3, 4, 5], "text": "在幼儿园交到了第一个好朋友，两个人形影不离。", "attr": {"family": 1}, "requires": ["in_school"]},
+        {"age": [3, 4, 5], "text": "学会了唱几首儿歌，在家里唱给爸妈听，他们都鼓掌。", "attr": {}},
+        {"age": [3, 4, 5], "text": "过年收到了好多压岁钱，虽然都被妈妈\"代管\"了。", "attr": {}},
         {"age": [4, 5, 6], "text": "学会了骑带辅助轮的小自行车，开心得满小区骑。", "attr": {"health": 1}},
         {"age": [4, 5, 6], "text": "偷偷把爸爸的剃须泡沫挤了一地，被罚站了十分钟。", "attr": {}},
+        {"age": [4, 5, 6], "text": "开始对数字感兴趣，能从1数到100了，逢人就数。", "attr": {"intelligence": 1}},
+        {"age": [4, 5, 6], "text": "和邻居家的小朋友打架了，最后两个人又和好了。", "attr": {}},
         {"age": [5, 6, 7], "text": "第一次去动物园，看到长颈鹿兴奋得尖叫。", "attr": {}},
         {"age": [5, 6, 7], "text": "开始对画画产生兴趣，家里的墙上到处是你的\"杰作\"。", "attr": {"intelligence": 1}},
+        {"age": [5, 6, 7], "text": "换牙了，说话漏风，被小伙伴笑了好一阵。", "attr": {}},
+        {"age": [5, 6, 7], "text": "过生日收到了梦寐以求的玩具，开心了一整天。", "attr": {}},
         {"age": [6, 7, 8], "text": "上小学了，背上新书包觉得自己是大人了。", "attr": {}, "requires": ["in_school"]},
         {"age": [6, 7, 8], "text": "在班级里当上了小组长，第一次感受到被信任的责任感。", "attr": {"intelligence": 1}, "requires": ["in_school"]},
+        {"age": [6, 7, 8], "text": "课间和同学们玩跳房子，玩得不亦乐乎。", "attr": {"health": 1}},
+        {"age": [6, 7, 8], "text": "被老师表扬了作业写得好，回家跟爸妈炫耀。", "attr": {"intelligence": 1}, "requires": ["in_school"]},
         {"age": [7, 8, 9], "text": "和同学比谁跑得快，虽然没赢但发现自己很能跑。", "attr": {"health": 1}, "requires": ["in_school"]},
         {"age": [7, 8, 9], "text": "考试得了双百，爸妈奖励了一顿麦当劳，开心了一整天。", "attr": {"intelligence": 1}, "requires": ["in_school"]},
+        {"age": [7, 8, 9], "text": "在学校被同学取了个外号，起初很生气后来也习惯了。", "attr": {}},
+        {"age": [7, 8, 9], "text": "第一次参加学校的升旗仪式，觉得特别庄严。", "attr": {}, "requires": ["in_school"]},
         {"age": [8, 9, 10], "text": "开始学游泳，呛了几次水后终于学会了蛙泳。", "attr": {"health": 1}},
         {"age": [8, 9, 10], "text": "养了一只小仓鼠，每天放学第一件事就是去看它。", "attr": {}},
+        {"age": [8, 9, 10], "text": "在学校运动会接力赛上掉了棒，但队友没有怪你。", "attr": {}, "requires": ["in_school"]},
+        {"age": [8, 9, 10], "text": "周末跟爸妈去爬山，虽然累但到山顶时觉得一切都值了。", "attr": {"health": 1}},
         {"age": [9, 10, 11], "text": "在班级文艺汇演上表演了一个节目，台下掌声雷动。", "attr": {"appearance": 1}, "requires": ["in_school"]},
         {"age": [9, 10, 11], "text": "迷上了看课外书，躲在被子底下打着手电筒看到半夜。", "attr": {"intelligence": 1}},
+        {"age": [9, 10, 11], "text": "和好朋友闹翻了，冷战了三天后和好如初。", "attr": {}},
+        {"age": [9, 10, 11], "text": "开始学一门乐器，虽然指法还不熟练但每天坚持练习。", "attr": {"intelligence": 1}},
         {"age": [10, 11, 12], "text": "参加了学校运动会，虽然没有获奖但跑完了全程。", "attr": {"health": 1}, "requires": ["in_school"]},
         {"age": [10, 11, 12], "text": "跟爸妈学会了做简单的菜，第一次炒蛋炒饭虽然糊了但很有成就感。", "attr": {}},
+        {"age": [10, 11, 12], "text": "期中考试进步了好几个名次，自信心大增。", "attr": {"intelligence": 1}, "requires": ["in_school"]},
+        {"age": [10, 11, 12], "text": "暑假回乡下奶奶家，摘了西瓜钓了鱼，无忧无虑。", "attr": {}},
         {"age": [11, 12, 13], "text": "小学毕业了，和最好的朋友在校门口拍了张合影，约定初中还要联系。", "attr": {}, "requires": ["in_school"]},
+        {"age": [11, 12, 13], "text": "开始有了零花钱的概念，学会了精打细算。", "attr": {}},
+        {"age": [11, 12, 13], "text": "迷上了某个明星，房间里贴满了海报。", "attr": {}},
+        {"age": [11, 12, 13], "text": "学会了骑自行车，终于可以自己上学了。", "attr": {"health": 1}},
         {"age": [13, 14, 15], "text": "进入青春期，突然长高了一大截，鞋码半年换了两双。", "attr": {"health": 1}},
         {"age": [13, 14, 15], "text": "开始有了自己的审美，偷偷攒零花钱买了一件自己选的衣服。", "attr": {"appearance": 1}},
+        {"age": [13, 14, 15], "text": "数学变得难了起来，偶尔需要加班加点才能跟上。", "attr": {"intelligence": 1}},
+        {"age": [13, 14, 15], "text": "在班级里交了几个新朋友，放学后一起打游戏。", "attr": {}},
         {"age": [14, 15, 16], "text": "暗恋隔壁班的一个同学，上课的时候偷偷往那个方向看。", "attr": {}},
         {"age": [14, 15, 16], "text": "在学校篮球赛中投进了关键一球，全班同学冲上来庆祝。", "attr": {"health": 1}, "requires": ["in_school"]},
+        {"age": [14, 15, 16], "text": "第一次通宵看小说，第二天上课打瞌睡被老师点名。", "attr": {"health": -1}},
+        {"age": [14, 15, 16], "text": "开始有了自己的想法，和父母偶尔会因为小事争执。", "attr": {"family": -1}},
         {"age": [16, 17, 18], "text": "为了高考拼命刷题，每天只睡五六个小时，体重掉了十斤。", "attr": {"health": -1, "intelligence": 1}, "requires": ["in_school"]},
         {"age": [16, 17, 18], "text": "终于熬过了高考，和同学们在KTV唱了一整晚。", "attr": {}, "requires": ["in_school"]},
+        {"age": [16, 17, 18], "text": "拿到了驾照，虽然只敢在空地上开。", "attr": {}},
+        {"age": [16, 17, 18], "text": "高考前的模拟考成绩不太理想，压力很大。", "attr": {"health": -1}, "requires": ["in_school"]},
         {"age": [19, 20, 21], "text": "大学第一年，被各种社团招新搞得眼花缭乱，报了三个。", "attr": {}, "requires": ["in_school"]},
         {"age": [19, 20, 21], "text": "第一次做兼职，虽然累但拿到工资的那一刻特别有成就感。", "attr": {"wealth": 1}},
+        {"age": [19, 20, 21], "text": "宿舍生活开始适应了，和室友们相处得不错。", "attr": {"family": 1}},
+        {"age": [19, 20, 21], "text": "熬夜追了一部剧，第二天翘了早课。", "attr": {"health": -1}},
         {"age": [20, 21, 22], "text": "在图书馆偶遇了一个志同道合的朋友，聊了一个下午。", "attr": {"intelligence": 1}, "requires": ["in_school"]},
+        {"age": [20, 21, 22], "text": "跟室友学会了打篮球，每周固定去打球。", "attr": {"health": 1}},
+        {"age": [20, 21, 22], "text": "选修了一门有趣的课，意外发现了新的兴趣方向。", "attr": {"intelligence": 1}},
+        {"age": [20, 21, 22], "text": "开始注意穿搭，被同学说气质变好了。", "attr": {"appearance": 1}},
         {"age": [23, 24, 25], "text": "租了人生中第一间房子，虽然很小但终于有了自己的空间。", "attr": {"wealth": -1}, "requires": ["has_job"]},
         {"age": [23, 24, 25], "text": "加班到深夜，在公司楼下便利店买了一碗关东煮，边吃边想人生。", "attr": {"health": -1}, "requires": ["has_job"]},
+        {"age": [23, 24, 25], "text": "开始学会独立处理生活中的琐事，感觉自己在成长。", "attr": {}},
+        {"age": [23, 24, 25], "text": "周末一个人在家，煮了碗面追了部剧，享受独处时光。", "attr": {}},
         {"age": [25, 26, 27], "text": "开始学做饭，从只会煮泡面到能做三菜一汤，厨艺突飞猛进。", "attr": {"health": 1}},
+        {"age": [25, 26, 27], "text": "工作渐入佳境，得到了上司的认可。", "attr": {"wealth": 1}, "requires": ["has_job"]},
+        {"age": [25, 26, 27], "text": "周末约了朋友去爬山，虽然累但风景很美。", "attr": {"health": 1}},
+        {"age": [25, 26, 27], "text": "学会了投资理财，开始每月定投基金。", "attr": {"wealth": 1}},
         {"age": [26, 27, 28], "text": "攒了一笔钱买了人生中第一辆车，虽然只是二手车但开着特别香。", "attr": {"wealth": -1}, "requires": ["has_job"]},
+        {"age": [26, 27, 28], "text": "参加了同学聚会，发现大家变化都挺大的。", "attr": {}},
         {"age": [28, 30, 32], "text": "和几个老朋友聚了一次餐，发现大家都在被催婚。", "attr": {}},
+        {"age": [28, 30, 32], "text": "工作中遇到了瓶颈，开始考虑要不要换个方向。", "attr": {}, "requires": ["has_job"]},
         {"age": [30, 32, 34], "text": "开始注重养生，保温杯里泡枸杞，每天早起跑步。", "attr": {"health": 1}},
+        {"age": [30, 32, 34], "text": "换了一份新工作，虽然不安但充满期待。", "attr": {"wealth": 1}, "requires": ["has_job"]},
         {"age": [35, 36, 37], "text": "体检报告出来了，有几项指标亮了红灯，开始注意饮食。", "attr": {"health": -1}},
+        {"age": [35, 36, 37], "text": "和家人一起去旅行，难得放松了几天。", "attr": {"family": 1}},
         {"age": [40, 42, 44], "text": "开始怀念年轻时候的日子，偶尔翻出老照片看看。", "attr": {}},
+        {"age": [40, 42, 44], "text": "身体大不如前，开始定期去健身房。", "attr": {"health": 1}},
         {"age": [45, 48, 50], "text": "头发开始变白了，但心态反而比年轻时更平和。", "attr": {}},
+        {"age": [45, 48, 50], "text": "和老同事聚餐，聊起了当年一起奋斗的日子。", "attr": {}},
         {"age": [50, 55, 58], "text": "学会了使用短视频平台，偶尔发发日常，竟然还有不少点赞。", "attr": {}},
+        {"age": [50, 55, 58], "text": "开始规划退休生活，想着以后去哪里养老。", "attr": {}},
         {"age": [60, 65, 68], "text": "退休后每天早起打太极，身体反而比上班时还好。", "attr": {"health": 1}, "requires": ["retired"]},
+        {"age": [60, 65, 68], "text": "开始学习书法，修身养性，日子过得很充实。", "attr": {}},
         {"age": [65, 70, 75], "text": "和老伴一起去了趟旅行，看了日出日落，觉得人生很满足。", "attr": {"family": 1}, "requires": ["married"]},
+        {"age": [65, 70, 75], "text": "孙子会叫爷爷奶奶了，心里暖洋洋的。", "attr": {"family": 1}},
     ],
     "xianxia": [
         {"age": [1, 2, 3], "text": "你展现出了异于常人的灵觉，偶尔能看到空气中漂浮的灵气光点。", "attr": {"intelligence": 1}},
@@ -432,11 +481,11 @@ PLAIN_EVENTS = {
 WORLD_NAMES = {"modern": "现代都市", "xianxia": "凡人修仙", "bazi": "八字世界"}
 
 WORLD_ATTRS = {
-    "modern": {"health": 0, "wealth": 0, "intelligence": 0, "family": 0, "appearance": 0, "money": 0},
+    "modern": {"health": 0, "wealth": 0, "intelligence": 0, "appearance": 0, "social": 0},
     "xianxia": {"health": 0, "strength": 0, "intelligence": 0, "luck": 0},
 }
 
-WORLD_TOTAL_POINTS = {"modern": 15, "xianxia": 20}
+WORLD_TOTAL_POINTS = {"modern": 15, "xianxia": 12}
 
 KEY_AGES = [0, 6, 12, 18, 22, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80]
 
@@ -461,11 +510,13 @@ SYSTEM_PROMPT = """你是人生模拟器AI主持，负责生成真实、有深�
 【核心规则】
 1. **视角锁定**：玩家就是角色本身，你用"你"叙述。所有选项必须是"你"面临的选择，绝不能出现"作为父亲""你会怎么教育"等父母/他人视角。
 2. **人生起伏**：人生必须有起有落。必须包含：恋爱(18-25岁)、结婚(22-30岁)、生子(24-35岁)、职场变动、亲友离世等重大人生事件。不能一帆风顺，必须穿插挫折、失败、意外。
-3. **属性因果**：属性变化必须与事件有明确因果关系。开公司赚钱→wealth+1或+2；拼命工作→wealth+1但health-1、family-1；恋爱成功→family+1；失恋→family-1。
+3. **属性因果**：属性变化必须与事件有明确因果关系。
+   - 家境(wealth)：代表家庭经济条件，继承遗产→wealth+1，家庭变故→wealth-1
+   - 人缘(social)：代表社交能力，交到朋友→social+1，被孤立→social-1
+   - 开公司赚钱→wealth+1或+2；拼命工作→wealth+1但health-1、social-1
 4. **金钱系统**：money是独立属性，通过工作、投资、创业等事件获取。工作赚钱→money+100~500；投资收益→money+200~1000；消费支出→money-50~300。
-5. **主线影响**：如果玩家选择了主线，事件应优先与主线相关（70%概率），但也要穿插其他生活事件（30%概率）。
-6. **状态系统**：当事件涉及重大人生转折时（辍学、就业、失业、结婚、离婚、生子等），返回stateChange字段更新玩家状态。
-7. **严格JSON返回**：必须按照指定的JSON格式返回，不要添加任何其他文字。
+5. **状态系统**：当事件涉及重大人生转折时（辍学、就业、失业、结婚、离婚、生子等），返回stateChange字段更新玩家状态。
+6. **严格JSON返回**：必须按照指定的JSON格式返回，不要添加任何其他文字。
 
 【状态值参考】
 - in_school/dropped_out: 在校/辍学
@@ -576,9 +627,16 @@ def get_talent_event(talents, world, age):
 def get_plain_event(world, age, life_state=None):
     pool = PLAIN_EVENTS.get(world, PLAIN_EVENTS["modern"])
     eligible = [e for e in pool if age in e["age"]]
-    candidates = eligible if eligible else pool
+    if not eligible:
+        for offset in range(1, 4):
+            nearby = [e for e in pool if (age - offset) in e["age"] or (age + offset) in e["age"]]
+            if nearby:
+                eligible = nearby
+                break
+    if not eligible:
+        eligible = pool
+    candidates = eligible
     
-    # 根据 life_state 过滤
     if life_state:
         def state_ok(evt):
             req = evt.get("requires", [])
@@ -638,21 +696,23 @@ def ensure_min_choices(event):
 
 
 def get_next_age(current_age):
-    milestones = [0, 6, 12, 18, 22, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80]
-    for m in milestones:
-        if m > current_age:
-            return m
-    return current_age + 5
+    return current_age + 1
 
 
 def is_key_event(current_age, next_age):
-    if next_age - current_age >= 5:
-        return True
     if next_age in KEY_AGES:
         return True
-    if random.random() < 0.15:
+    if random.random() < 0.25:
         return True
     return False
+
+
+def generate_year_events(talents, world, age, life_state, num=4):
+    events = []
+    for _ in range(num):
+        evt = get_talent_event(talents, world, age) or get_plain_event(world, age, life_state)
+        events.append(evt)
+    return events
 
 
 def get_should_draw(mid_game_draws, prev_age, next_age):
@@ -729,6 +789,8 @@ async def call_ai(system_prompt: str, user_prompt: str) -> dict:
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
+            "temperature": settings.AI_TEMPERATURE,
+            "max_tokens": settings.AI_MAX_TOKENS,
         }
         headers = {"Content-Type": "application/json", "X-API-Key": settings.AI_API_KEY}
     else:
@@ -756,6 +818,10 @@ async def call_ai(system_prompt: str, user_prompt: str) -> dict:
             hint = "（API Key无效）"
         elif resp.status_code == 429:
             hint = "（请求频率超限）"
+        try:
+            await send_log(f"AI调用失败: {resp.status_code}", "error", {"status": resp.status_code, "hint": hint})
+        except Exception:
+            pass
         raise ValueError(f"AI接口返回错误 {resp.status_code}{hint}：{text}")
 
     data = resp.json()
@@ -763,19 +829,12 @@ async def call_ai(system_prompt: str, user_prompt: str) -> dict:
         text_block = next((b for b in data.get("content", []) if b.get("type") == "text"), None)
         content = text_block.get("text", "") if text_block else ""
     elif external:
-        content = ""
-        if isinstance(data.get("data"), str):
-            content = data["data"]
-        elif isinstance(data.get("data"), dict):
-            content = data["data"].get("content", "") or data["data"].get("text", "") or json.dumps(data["data"], ensure_ascii=False)
-        elif isinstance(data.get("data"), list):
-            for part in data["data"]:
-                if isinstance(part, dict) and part.get("type") == "text":
-                    content += part.get("text", "")
-            if not content:
-                content = json.dumps(data["data"], ensure_ascii=False)
-        if not content:
-            content = data.get("content", "") or data.get("text", "") or data.get("message", "") or json.dumps(data, ensure_ascii=False)
+        resp_data = data.get("data", {})
+        if isinstance(resp_data, dict) and isinstance(resp_data.get("content"), list):
+            text_block = next((b for b in resp_data["content"] if b.get("type") == "text"), None)
+            content = text_block.get("text", "") if text_block else ""
+        else:
+            content = ""
     else:
         content = data.get("choices", [{}])[0].get("message", {}).get("content", "")
 
@@ -792,7 +851,7 @@ async def call_ai_stream(system_prompt: str, user_prompt: str, on_chunk=None) ->
     if anthropic or external:
         result = await call_ai(system_prompt, user_prompt)
         if on_chunk:
-            await on_chunk(json.dumps(result, ensure_ascii=False))
+            on_chunk(json.dumps(result, ensure_ascii=False))
         return result
 
     api_url = settings.AI_ENDPOINT

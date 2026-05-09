@@ -24,3 +24,8 @@ web/dist/
 # OS
 .DS_Store
 Thumbs.db
+
+# Backup
+db_backup_*.json
+db_backup_*.sql
+server/backup_db.py
