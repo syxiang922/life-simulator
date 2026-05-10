@@ -14,6 +14,10 @@ class Settings(BaseSettings):
     AI_MODEL: str = 'MiniMax-M2.5-highspeed'
     AI_TEMPERATURE: float = 0.9
     AI_MAX_TOKENS: int = 2000
+    REDIS_HOST: str = 'localhost'
+    REDIS_PORT: int = 6379
+    REDIS_DB: int = 0
+    REDIS_PASSWORD: str = ''
 
     class Config:
         env_file = '.env'

@@ -42,8 +42,6 @@ async def send_log(message: str, level: str = "info", data: dict = None):
             "X-Sign": sign,
         }
 
-        logger.info(f"[verifySign] ts={ts} nonce={nonce} slug={LOG_SLUG} body={body} sign={sign}")
-
         async with httpx.AsyncClient(timeout=5) as client:
             await client.post(LOG_URL, content=body, headers=headers)
     except Exception:

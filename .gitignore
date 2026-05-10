@@ -29,3 +29,10 @@ Thumbs.db
 db_backup_*.json
 db_backup_*.sql
 server/backup_db.py
+
+# Temp scripts
+server/check_events.py
+server/check_tables.py
+server/create_db.py
+server/create_tables.py
+server/recreate_tables.py
