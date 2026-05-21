@@ -1,3 +1,18 @@
+"""
+天赋数据模块
+
+定义人生模拟器中所有世界线的天赋数据，包括：
+- 天赋等级配置（TALENT_GRADES）：各等级的权重和中文名称
+- 年龄分组（AGE_GROUPS）：天赋按年龄阶段划分
+- 现代世界天赋（MODERN_TALENTS）：现代生活各类天赋，分正面和负面
+- 仙侠世界天赋（XIANXIA_TALENTS）：修仙世界各类天赋，如灵根、体质等
+- 八字命理天赋（BAZI_TALENTS）：命理主题天赋，如贵人星、凶煞星等
+
+每个天赋包含ID、名称、等级、描述、效果（属性修正和标签）和稀有度。
+"""
+
+# 天赋等级配置
+# weight: 抽取权重（概率占比），label: 等级中文名称
 TALENT_GRADES = {
     "SS": {"weight": 0.03, "label": "传说"},
     "S": {"weight": 0.07, "label": "史诗"},
@@ -7,8 +22,11 @@ TALENT_GRADES = {
     "D": {"weight": 0.20, "label": "劣质"},
 }
 
+# 年龄分组列表，天赋按这些年龄阶段划分
 AGE_GROUPS = ["0-6", "6-10", "10-18", "18-30", "30-50", "50+"]
 
+# 现代世界天赋数据
+# 按年龄阶段分组，每个阶段包含 positive（正面天赋）和 negative（负面天赋）
 MODERN_TALENTS = {
     "0-6": {
         "positive": [
@@ -133,6 +151,8 @@ MODERN_TALENTS = {
     },
 }
 
+# 仙侠世界天赋数据
+# 包含灵根、体质、剑道等修仙特色天赋，按年龄阶段分组
 XIANXIA_TALENTS = {
     "0-6": {
         "positive": [
@@ -205,6 +225,8 @@ XIANXIA_TALENTS = {
     },
 }
 
+# 八字命理天赋数据
+# 包含各种吉星凶煞命格天赋，按年龄阶段分组
 BAZI_TALENTS = {
     "0-6": {
         "positive": [
@@ -273,6 +295,7 @@ BAZI_TALENTS = {
     },
 }
 
+# 所有世界线天赋的总字典，按世界类型索引
 ALL_TALENTS = {
     "modern": MODERN_TALENTS,
     "xianxia": XIANXIA_TALENTS,
@@ -281,8 +304,12 @@ ALL_TALENTS = {
 
 
 def _enrich_talents():
+    """为所有天赋补充计算字段：槽位权重、是否高级、是否负面、以及衰减配置"""
+    # 各等级对应的槽位权重
     grade_slot_weights = {"SS": 3.0, "S": 2.5, "A": 2.0, "B": 1.5, "C": 1.0, "D": 0.5}
+    # 身体类天赋关键词
     body_keywords = {"health", "strength", "athlete", "体", "健", "力"}
+    # 心智类天赋关键词
     mind_keywords = {"intelligence", "genius", "smart", "悟", "智", "脑"}
 
     for world, age_groups in ALL_TALENTS.items():
@@ -290,17 +317,24 @@ def _enrich_talents():
             for polarity, talents in polarity_groups.items():
                 for t in talents:
                     grade = t.get("grade", "C")
+                    # 根据等级设置槽位权重
                     t["slot_weight"] = grade_slot_weights.get(grade, 1.0)
+                    # SS和S级标记为高级天赋
                     t["is_premium"] = grade in ("SS", "S")
+                    # 标记是否为负面天赋
                     t.setdefault("negative", polarity == "negative")
 
                     name_desc = f"{t.get('name', '')} {t.get('desc', '')}".lower()
                     stats = t.get("effect", {}).get("stats_mod", {})
 
+                    # 根据天赋类型设置衰减配置
+                    # 身体类天赋：40岁半衰，60岁归零
                     if any(k in name_desc for k in body_keywords) or any(s in stats for s in ("health", "strength")):
                         t["decay_config"] = {"half_age": 40, "null_age": 60}
+                    # 心智类天赋：70岁半衰，80岁归零
                     elif any(k in name_desc for k in mind_keywords) or "intelligence" in stats:
                         t["decay_config"] = {"half_age": 70, "null_age": 80}
+                    # 其他类型天赋（如财富、社交）：不衰减
                     else:
                         t["decay_config"] = {"half_age": 999, "null_age": 999}
 

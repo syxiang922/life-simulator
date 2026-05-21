@@ -1,29 +1,47 @@
+"""
+运势系统
+
+每游戏年随机生成运势分数（1-10），15%概率触发水逆。
+运势决定事件概率和属性增减的提示信息，
+影响事件生成的概率和结果的倾向性。
+"""
 import random
 import logging
-from datetime import datetime
-from redis_client import r_set, r_get, r_hset, r_hget
 
 logger = logging.getLogger(__name__)
 
 FORTUNE_KEY = "fortune"
 MERCURY_RETRO_KEY = "mercury_retro"
-
-BAD_LUCK_TAGS = ["挫折", "倒霉", "破财", "生病", "意外", "失败", "损失", "被骗"]
 BAD_LUCK_EVENTS = [
     "钱包被偷了，损失了一笔钱。",
-    "出门踩到了一坨不明物体。",
-    "手机屏幕摔碎了，修理费不菲。",
-    "感冒发烧，不得不请假休息。",
-    "被领导当众批评，颜面尽失。",
+    "踩到香蕉皮摔了一跤不轻。",
+    "手机屏幕摔碎了，换屏不便宜。",
+    "淋了场大雨，感冒了好几天。",
+    "领导突然安排了加班，计划泡汤。",
     "投资的项目突然暴雷，血本无归。",
-    "相亲对象放了你鸽子。",
-    "电脑硬盘坏了，重要文件全丢了。",
+    "吵架得罪了邻居。",
+    "电脑硬盘坏了，重要的文件全没了。",
 ]
+
+_fortune_cache = {}
 
 
 def init_year_fortune(player_id, age):
+    """初始化玩家某一岁的运势数据。
+
+    运势分1-10（随机整数），15%概率触发水逆。
+    运势分数确定运势等级（大凶/小凶/平/小吉/大吉），影响属性系数。
+    若该岁已存在运势，直接返回已有数据。
+
+    Args:
+        player_id: 玩家ID
+        age: 当前年龄
+
+    Returns:
+        运势数据字典，包含 score、is_mercury_retro、age、modifier、label
+    """
     key = f"{FORTUNE_KEY}:{player_id}:{age}"
-    existing = r_get(key)
+    existing = _fortune_cache.get(key)
     if existing is not None:
         return existing
 
@@ -57,33 +75,40 @@ def init_year_fortune(player_id, age):
         fortune_data["label"] = "水逆"
         fortune_data["modifier"] *= 0.6
 
-    r_set(key, fortune_data, ex=7200)
+    _fortune_cache[key] = fortune_data
     return fortune_data
 
 
 def get_year_fortune(player_id, age):
+    """获取玩家某一岁的运势数据，若不存在则自动初始化。
+
+    Args:
+        player_id: 玩家ID
+        age: 当前年龄
+
+    Returns:
+        运势数据字典
+    """
     key = f"{FORTUNE_KEY}:{player_id}:{age}"
-    data = r_get(key)
+    data = _fortune_cache.get(key)
     if data is None:
         return init_year_fortune(player_id, age)
     return data
 
 
-def apply_fortune_modifier(fortune_data, event_probability):
-    modifier = fortune_data.get("modifier", 1.0)
-    is_mercury = fortune_data.get("is_mercury_retro", False)
-
-    adjusted = event_probability * modifier
-
-    if is_mercury:
-        adjusted *= 1.5
-
-    return min(adjusted, 1.0)
-
-
 def get_mercury_retro_event(age):
+    """获取一条水逆期间的厄运事件描述。
+
+    18岁以下的玩家不会触发"投资"或"贷款"相关事件。
+
+    Args:
+        age: 当前年龄
+
+    Returns:
+        随机选取的厄运事件描述字符串
+    """
     if age < 18:
-        pool = [e for e in BAD_LUCK_EVENTS if "相亲" not in e and "投资" not in e]
+        pool = [e for e in BAD_LUCK_EVENTS if "投资" not in e and "贷款" not in e]
     else:
         pool = BAD_LUCK_EVENTS
 
@@ -91,6 +116,16 @@ def get_mercury_retro_event(age):
 
 
 def should_trigger_bad_luck(fortune_data):
+    """判断是否应该触发厄运事件。
+
+    水逆时50%概率触发厄运；运势分数<=3时30%概率触发；否则不触发。
+
+    Args:
+        fortune_data: 运势数据字典
+
+    Returns:
+        布尔值：是否触发厄运
+    """
     score = fortune_data.get("score", 5)
     is_mercury = fortune_data.get("is_mercury_retro", False)
 
@@ -102,16 +137,24 @@ def should_trigger_bad_luck(fortune_data):
 
 
 def get_fortune_prompt_hint(fortune_data):
+    """根据运势数据生成供AI的提示信息，影响事件生成倾向。
+
+    Args:
+        fortune_data: 运势数据字典
+
+    Returns:
+        格式化的运势提示字符串，包含运势等级和事件倾向建议
+    """
     is_mercury = fortune_data.get("is_mercury_retro", False)
     label = fortune_data.get("label", "平")
 
-    hints = [f"今年运势：{label}"]
+    hints = [f"当前运势：{label}"]
 
     if is_mercury:
-        hints.append("今年是水逆年！必须生成带有挫折、倒霉标签的事件，负面事件概率提升50%")
+        hints.append("注意！水逆期间！容易产生差错。增加负面标签事件，负面事件概率增加50%")
     elif label in ("大凶", "小凶"):
-        hints.append("今年运势较差，适当增加挫折事件")
+        hints.append("运势不太平，容易遇到负面事件")
     elif label in ("大吉", "小吉"):
-        hints.append("今年运势不错，可以生成一些好运事件")
+        hints.append("运势不错，容易遇到一些正面事件")
 
     return "\n".join(hints)

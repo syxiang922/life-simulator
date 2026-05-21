@@ -1,8 +1,16 @@
+"""
+遗产系统
+
+管理跨游戏的遗产传承与因果系统：
+- 遗产数据（前代角色财产）的存取
+- 业力（karma）的累积与影响
+- 遗产继承时天赋的传递
+- 子女天赋的计算（基于父母天赋的遗传）
+"""
 import json
 import random
 import logging
 from datetime import datetime
-from redis_client import r_set, r_get, r_hset, r_hget, r_hgetall, r_delete, r_hdel
 
 logger = logging.getLogger(__name__)
 
@@ -10,19 +18,22 @@ LEGACY_KEY = "legacy"
 KARMA_KEY = "karma"
 FAMILY_KEY = "family"
 
-DEATH_REPORT_TEMPLATE = {
-    "age": 0,
-    "total_assets": 0,
-    "highest_achievement": "",
-    "death_cause": "",
-    "karma": 0,
-    "talents": [],
-    "nickname": "",
-    "score": 0,
-}
+_legacy_cache = {}
+_karma_cache = {}
 
 
 def save_legacy(player_id, report):
+    """保存玩家的遗产数据（前代角色财产）。
+
+    从游戏结束报告中提取关键信息，存入缓存。
+
+    Args:
+        player_id: 玩家ID
+        report: 游戏结束报告字典，包含 age、attrs、ending_title_name、death_cause、karma、talents、nickname、score 等
+
+    Returns:
+        保存的遗产数据字典
+    """
     legacy_data = {
         "age": report.get("age", 0),
         "total_assets": report.get("attrs", {}).get("money", 0),
@@ -35,36 +46,80 @@ def save_legacy(player_id, report):
         "attrs": report.get("attrs", {}),
         "timestamp": datetime.now().isoformat(),
     }
-    r_hset(LEGACY_KEY, player_id, legacy_data)
+
+    _legacy_cache[player_id] = legacy_data
     return legacy_data
 
 
 def get_legacy(player_id):
-    return r_hget(LEGACY_KEY, player_id)
+    """获取玩家的遗产数据。
+
+    Args:
+        player_id: 玩家ID
+
+    Returns:
+        遗产数据字典，若不存在则返回 None
+    """
+    return _legacy_cache.get(player_id)
 
 
 def get_karma(player_id):
-    data = r_hget(KARMA_KEY, player_id)
+    """获取玩家的业力值。
+
+    Args:
+        player_id: 玩家ID
+
+    Returns:
+        业力值（整数），若无记录则返回0
+    """
+    data = _karma_cache.get(player_id)
     if data is not None:
-        return data if isinstance(data, (int, float)) else data.get("value", 0)
+        if isinstance(data, (int, float)):
+            return data
+        return data.get("value", 0)
     return 0
 
 
 def update_karma(player_id, delta):
+    """更新玩家的业力值，在当前值基础上增加变化量。
+
+    Args:
+        player_id: 玩家ID
+        delta: 业力变化量（正值增加，负值减少）
+
+    Returns:
+        更新后的业力值
+    """
     current = get_karma(player_id)
     new_val = current + delta
-    r_hset(KARMA_KEY, player_id, {"value": new_val, "updated": datetime.now().isoformat()})
+    _karma_cache[player_id] = {
+        "value": new_val,
+        "updated": datetime.now().isoformat(),
+    }
     return new_val
 
 
 def apply_karma_to_new_game(player_id):
+    """根据玩家的累积业力值，在新游戏中获得的加成或惩罚。
+
+    业力>100时获SSR天赋概率提升；业力<-100时获属性惩罚。
+
+    Args:
+        player_id: 玩家ID
+
+    Returns:
+        字典，包含 karma、ssr_boost、attr_penalty 等对应的变更
+    """
     karma = get_karma(player_id)
+
     result = {"karma": karma, "ssr_boost": False, "attr_penalty": False}
 
     if karma > 100:
         result["ssr_boost"] = True
         result["ssr_multiplier"] = 2.0
-    elif karma < -100:
+        return result
+
+    if karma < -100:
         result["attr_penalty"] = True
         result["attr_multiplier"] = 0.5
 
@@ -72,19 +127,39 @@ def apply_karma_to_new_game(player_id):
 
 
 def consume_legacy(player_id):
+    """消耗（取出并删除）玩家的遗产数据，用于创建新的游戏。
+
+    Args:
+        player_id: 玩家ID
+
+    Returns:
+        遗产数据字典，若不存在则返回 None
+    """
     legacy = get_legacy(player_id)
     if not legacy:
         return None
-    r_hdel(LEGACY_KEY, player_id)
+
+    _legacy_cache.pop(player_id, None)
     return legacy
 
 
 def get_inheritance_bonus(legacy_data):
+    """根据上一代的遗产数据计算传家加成。
+
+    继承上一代10%资产（上限50000），50%概率继承一个天赋，及业力值。
+
+    Args:
+        legacy_data: 上一代的遗产数据字典
+
+    Returns:
+        传家加成字典，包含 money、talents、karma、parent_attrs
+    """
     if not legacy_data:
         return {"money": 0, "talents": [], "karma": 0}
 
     money = min(legacy_data.get("total_assets", 0) * 0.1, 50000)
     parent_talents = legacy_data.get("talents", [])
+
     inherited_talents = [t for t in parent_talents if random.random() < 0.5]
 
     return {
@@ -93,64 +168,3 @@ def get_inheritance_bonus(legacy_data):
         "karma": legacy_data.get("karma", 0),
         "parent_attrs": legacy_data.get("attrs", {}),
     }
-
-
-def save_family_member(surname, player_id, data):
-    family_data = r_hget(FAMILY_KEY, surname)
-    if not family_data:
-        family_data = {"members": {}, "reputation": 0, "founded": datetime.now().isoformat()}
-    members = family_data.get("members", {})
-    members[player_id] = {
-        "nickname": data.get("nickname", ""),
-        "score": data.get("score", 0),
-        "age": data.get("age", 0),
-        "generation": data.get("generation", 1),
-    }
-    family_data["members"] = members
-    r_hset(FAMILY_KEY, surname, family_data)
-    return family_data
-
-
-def update_family_reputation(surname, score_delta):
-    family_data = r_hget(FAMILY_KEY, surname)
-    if not family_data:
-        return
-    current = family_data.get("reputation", 0)
-    family_data["reputation"] = current + score_delta
-    r_hset(FAMILY_KEY, surname, family_data)
-
-
-def get_family_buff(surname):
-    family_data = r_hget(FAMILY_KEY, surname)
-    if not family_data:
-        return {"reputation": 0, "buff": 0}
-    rep = family_data.get("reputation", 0)
-    buff = min(rep * 0.01, 0.5)
-    return {"reputation": rep, "buff": buff}
-
-
-def calculate_child_attrs(father_attrs, mother_attrs, world):
-    from services.game_service import WORLD_ATTRS, WORLD_TOTAL_POINTS
-    base_attrs = WORLD_ATTRS.get(world, {})
-    total = WORLD_TOTAL_POINTS.get(world, 15)
-
-    result = {}
-    for key in base_attrs:
-        f_val = father_attrs.get(key, 0) if father_attrs else 0
-        m_val = mother_attrs.get(key, 0) if mother_attrs else 0
-        random_val = random.randint(0, total // len(base_attrs))
-        raw = (f_val * 0.4) + (m_val * 0.4) + (random_val * 0.2)
-        result[key] = max(0, min(round(raw), 5))
-
-    current_total = sum(result.values())
-    if current_total != total:
-        diff = total - current_total
-        keys = list(result.keys())
-        for _ in range(abs(diff)):
-            k = random.choice(keys)
-            if diff > 0 and result[k] < 5:
-                result[k] += 1
-            elif diff < 0 and result[k] > 0:
-                result[k] -= 1
-
-    return result

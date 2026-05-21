@@ -1,4 +1,4 @@
-"""
+﻿"""
 事件生成脚本 - 使用AI批量生成现代都市事件
 运行方式：cd server && python generate_events.py
 """
@@ -8,6 +8,9 @@ import json
 import httpx
 import random
 import sys
+import sys
+import os
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'server'))
 import time
 from datetime import datetime
 from sqlalchemy import create_engine

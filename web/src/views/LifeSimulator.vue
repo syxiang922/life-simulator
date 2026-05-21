@@ -1,6 +1,12 @@
+<!--
+  LifeSimulator.vue —— AI 人生模拟器主组件
+  包含完整的人生模拟游戏流程：选择世界 → 抽取天赋 → 分配属性 → 进行人生 → 结局展示
+  另外还包含排行榜和游戏中途抽天赋等子流程
+-->
 <template>
   <div class="life-page">
     <div class="life-container">
+      <!-- 第一步：世界选择页面 -->
       <div v-if="step === 'world'" class="step-section">
         <div class="lb-badge" @click="goToLeaderboard">排行榜</div>
         <div class="section-title">AI 人生模拟器</div>
@@ -17,16 +23,19 @@
         </div>
       </div>
 
+      <!-- 第二步：天赋抽取页面 -->
       <div v-if="step === 'talents'" class="step-section">
         <div class="section-title">{{ selectedTalent ? '你选择了' : '请选择你的天赋' }}</div>
-        <div v-if="selectedTalent" class="talent-result">
+          <!-- 已选择天赋后的确认展示 -->
+          <div v-if="selectedTalent" class="talent-result">
           <div :class="['talent-card-final', selectedTalent.negative ? 'neg-' + selectedTalent.rarity : selectedTalent.rarity]">
             <div class="talent-rarity-tag">{{ rarityNames[selectedTalent.rarity] }}</div>
             <div class="talent-name">{{ selectedTalent.name }}</div>
             <div class="talent-desc">{{ selectedTalent.desc }}</div>
           </div>
-        </div>
-        <div v-else-if="drawnTalents.length > 0" class="talent-list">
+          </div>
+          <!-- 已翻出的天赋卡列表，点击翻牌或选择 -->
+          <div v-else-if="drawnTalents.length > 0" class="talent-list">
           <div v-for="(t, idx) in drawnTalents" :key="idx" :class="['talent-card-item', t.negative ? 'neg-' + t.rarity : t.rarity, { revealed: t.revealed, selected: selectedIdx === idx }]" @click="handleCardClick(idx)">
             <template v-if="t.revealed">
               <div class="talent-rarity-tag">{{ rarityNames[t.rarity] }}</div>
@@ -36,13 +45,15 @@
                 <el-button size="small" round @click.stop="refreshCard(idx)" :loading="refreshingIdx === idx">🔄 换一张</el-button>
               </div>
             </template>
-            <template v-else>
+          <!-- 结局内容：标题、评分、最终属性、抉择时间线、AI点评 -->
+          <template v-else>
               <div class="card-mystery">✦</div>
               <div class="card-mystery-text">点击翻牌</div>
             </template>
           </div>
-        </div>
-        <div v-else class="draw-hint">
+          </div>
+          <!-- 尚未抽牌时的提示 -->
+          <div v-else class="draw-hint">
           <div class="draw-hint-icon">🎴</div>
           <p>命运之手已准备好</p>
         </div>
@@ -54,6 +65,7 @@
         </div>
       </div>
 
+      <!-- 第三步：属性分配页面 -->
       <div v-if="step === 'attrs'" class="step-section">
         <div class="section-title">{{ currentWorldName }} · 属性分配</div>
         <div class="talent-bar">
@@ -73,6 +85,7 @@
             <el-radio-button value="女">👧 女</el-radio-button>
           </el-radio-group>
         </div>
+        <!-- 八字世界的八字输入区域 -->
         <template v-if="form.world === 'bazi'">
           <div class="bazi-section">
             <div class="bazi-title">选择你的八字</div>
@@ -92,7 +105,7 @@
           </div>
         </template>
         <template v-else>
-          <div class="points-info">剩余点数：<span :class="{ warn: remainingPoints < 0 }">{{ remainingPoints }}</span></div>
+          <div class="points-info"><span class="points-text">剩余点数：<span :class="{ warn: remainingPoints < 0 }">{{ remainingPoints }}</span></span><el-button size="small" round class="btn-random" @click="randomizeAttrs">🎲 随机</el-button></div>
           <div class="attr-list">
             <div class="attr-row" v-for="(item, key) in attrConfig" :key="key">
               <div class="attr-emoji">{{ item.emoji }}</div>
@@ -108,8 +121,10 @@
         </div>
       </div>
 
+      <!-- 第四步：游戏进行中页面 -->
       <div v-if="step === 'playing'" class="step-section step-playing">
         <div class="game-top-bar">
+          <!-- 顶部信息栏：昵称、性别、世界、年龄、重新开始按钮 -->
           <div class="game-header">
             <div class="game-info">
               <el-tag v-if="gameData.nickname" size="small" type="success">{{ gameData.nickname }}</el-tag>
@@ -119,6 +134,7 @@
             </div>
             <el-button size="small" @click="doRestart" :loading="restarting">重新开始</el-button>
           </div>
+          <!-- 属性栏：当前各属性值和天赋标签 -->
           <div class="attr-bar-horizontal">
             <div class="abh-attrs">
               <div v-for="(item, key) in currentAttrConfig" :key="key" class="abh-item">
@@ -126,7 +142,7 @@
                 <span class="abh-label">{{ item.label }}</span>
                 <span class="abh-value">{{ displayAttrs[key] ?? gameData.attrs[key] ?? 0 }}</span>
               </div>
-              <div v-if="(displayAttrs.money !== undefined ? displayAttrs.money : gameData.attrs.money) !== undefined" class="abh-item">
+              <div class="abh-item">
                 <span class="abh-emoji">💵</span>
                 <span class="abh-label">金钱</span>
                 <span class="abh-value">{{ displayAttrs.money ?? gameData.attrs.money ?? 0 }}</span>
@@ -134,9 +150,10 @@
             </div>
             <div v-if="gameData.talents && gameData.talents.length" class="abh-talents">
               <span class="abh-talents-label">天赋</span>
-              <el-tag v-for="t in gameData.talents" :key="t.name" :type="t.rarity === 'epic' ? 'danger' : t.rarity === 'rare' ? 'warning' : 'info'" size="small">{{ t.name }}</el-tag>
+              <el-tag v-for="t in gameData.talents" :key="t.name" :type="talentTagType(t)" size="small">{{ t.name }}</el-tag>
             </div>
           </div>
+          <!-- 初始背景故事面板（点击开始人生） -->
           <div v-if="background && !gameStarted" class="panel intro-panel" @click="!choosing && startGame()">
             <div class="background-text">{{ background }}</div>
             <div v-if="choosing" class="loading-box">
@@ -145,12 +162,13 @@
             <div v-if="!choosing" class="click-hint">点击任意处开始人生</div>
           </div>
         </div>
+        <!-- 人生动态消息区域：时间线、事件、选择、偶遇 -->
         <div class="game-feed-area">
           <div v-if="gameStarted" class="panel feed-panel" @click="onFeedClick">
             <div class="feed-list" ref="feedRef">
               <div v-for="(item, idx) in feedItems" :key="idx" class="feed-item">
                 <div v-if="item.type === 'log'" class="feed-entry">
-                  <div class="feed-age">{{ item.age }}岁</div>
+                  <div v-if="item.age >= 0" class="feed-age">{{ item.age }}岁</div>
                   <div class="feed-text">{{ item.text }}<span v-if="item.typewriting" class="typewriter-cursor">▊</span></div>
                   <div v-if="item.attrChange && Object.keys(item.attrChange).filter(k => item.attrChange[k] !== 0).length" class="feed-changes">
                     <span v-for="(v, k) in item.attrChange" :key="k" v-show="v !== 0" :class="['change-tag', v > 0 ? 'up' : 'down']">{{ allAttrLabels[k] || k }} {{ v > 0 ? '+' : '' }}{{ v }}</span>
@@ -183,16 +201,22 @@
                     <div class="encounter-summary" v-if="item.encounter.summary">{{ item.encounter.summary }}</div>
                   </div>
                 </div>
+                <div v-if="item.type === 'death_hint'" class="feed-death-hint">
+                  <div class="death-hint-text">{{ item.text }}</div>
+                </div>
               </div>
               <div v-if="pendingItems.length > 0 && !choosing" class="feed-continue">点击继续...</div>
             </div>
           </div>
+          <!-- AI思考中加载提示（非流式） -->
           <div v-if="choosing && gameStarted && !streamShowing" class="loading-box stream-loading-bar">
             <el-icon class="loading-icon" :size="20"><Loading /></el-icon><span>命运正在抉择中...</span>
           </div>
+          <!-- AI流式输出文本展示 -->
           <div v-if="choosing && gameStarted && streamShowing" class="stream-box stream-loading-bar">
             <div class="stream-text">{{ streamText }}</div><span class="stream-cursor">▊</span>
           </div>
+          <!-- 游戏初始化时AI生成加载状态 -->
           <div v-if="aiLoading && !gameStarted" class="panel">
             <div v-if="streamShowing" class="stream-box"><div class="stream-text">{{ streamText }}</div><span class="stream-cursor">▊</span></div>
             <div v-else class="loading-box"><el-icon class="loading-icon" :size="20"><Loading /></el-icon><span>AI正在生成你的命运...</span></div>
@@ -200,10 +224,12 @@
         </div>
       </div>
 
+      <!-- 游戏中途抽天赋弹窗 -->
       <div v-if="step === 'playing' && midDrawVisible" class="mid-draw-overlay">
         <div class="mid-draw-panel">
           <div class="mid-draw-title">{{ midDrawAge }}岁 · 命运馈赠</div>
           <div class="mid-draw-sub">{{ midDrawSelected ? '你获得了新天赋' : '选择一张天赋牌' }}</div>
+          <!-- 中途抽天赋已选择结果展示 -->
           <div v-if="midDrawSelected" class="mid-draw-selected">
             <div :class="['talent-card-item', 'revealed', midDrawSelected.negative ? 'neg-' + midDrawSelected.rarity : midDrawSelected.rarity, 'selected']" style="pointer-events:none">
               <div class="talent-rarity-tag">{{ talentRarityText(midDrawSelected) }}</div>
@@ -211,6 +237,7 @@
               <div class="talent-desc">{{ midDrawSelected.desc }}</div>
             </div>
           </div>
+          <!-- 中途抽天赋未选择时的卡牌列表 -->
           <div v-else class="talent-list" style="padding-top:0;min-height:auto">
             <div v-for="(t, idx) in midDrawCards" :key="idx" :class="['talent-card-item', t.negative ? 'neg-' + t.rarity : t.rarity, { revealed: t.revealed, selected: midDrawSelectedIdx === idx }]" @click="t.revealed ? (midDrawSelectedIdx = midDrawSelectedIdx === idx ? -1 : idx) : (t.revealed = true)">
               <template v-if="t.revealed">
@@ -221,7 +248,8 @@
                   <el-button size="small" round @click.stop="doMidRefresh(idx)" :loading="midRefreshing === idx">🔄 换一张</el-button>
                 </div>
               </template>
-              <template v-else>
+        <!-- 非八字世界的属性滑块分配区域 -->
+        <template v-else>
                 <div class="card-mystery">✦</div>
                 <div class="card-mystery-text">点击翻牌</div>
               </template>
@@ -234,6 +262,7 @@
         </div>
       </div>
 
+      <!-- 排行榜页面 -->
       <div v-if="step === 'leaderboard'" class="step-section step-leaderboard">
         <div class="section-title">人生排行榜</div>
         <div class="lb-filters">
@@ -248,11 +277,14 @@
             <el-radio-button value="age">寿命</el-radio-button>
           </el-radio-group>
         </div>
-        <div v-if="leaderboardLoading" class="loading-box">
+          <!-- 排行榜加载中 -->
+          <div v-if="leaderboardLoading" class="loading-box">
           <el-icon class="loading-icon" :size="20"><Loading /></el-icon><span>加载中...</span>
-        </div>
-        <div v-else-if="leaderboardData.length === 0" class="lb-empty">暂无数据，快来成为第一个吧！</div>
-        <div v-else class="lb-list">
+          </div>
+          <!-- 排行榜无数据提示 -->
+          <div v-else-if="leaderboardData.length === 0" class="lb-empty">暂无数据，快来成为第一个吧！</div>
+          <!-- 排行榜列表 -->
+          <div v-else class="lb-list">
           <div v-for="(item, idx) in leaderboardData" :key="item.gameId" class="lb-item">
             <div class="lb-rank">{{ getRankIcon(idx) }}</div>
             <div class="lb-info">
@@ -280,9 +312,11 @@
         </div>
       </div>
 
+      <!-- 结局展示页面 -->
       <div v-if="step === 'ending'" class="step-section step-ending">
         <div class="ending-card">
           <div class="ending-icon">🏆</div>
+          <!-- 结局加载中 -->
           <div v-if="endingLoading" class="ending-loading">
             <div class="loading-box" style="flex-direction:column; padding:40px 0;">
               <el-icon class="loading-icon" :size="32"><Loading /></el-icon><span style="margin-top:16px">AI正在总结你的一生...</span>
@@ -329,14 +363,19 @@
 </template>
 
 <script setup>
+/**
+ * LifeSimulator 组件逻辑
+ * 管理人生模拟器的完整游戏流程、状态和交互
+ */
 import { ref, computed, reactive, nextTick } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Loading, Minus, Plus, Refresh } from '@element-plus/icons-vue'
+import { Loading } from '@element-plus/icons-vue'
 import {
   lifeDrawTalents, lifeRefreshTalent, lifeMidGameDraw, lifeMidGameSelect,
   lifeCreateGame, lifeChoose, lifeFinish, lifeRestart, getLeaderboard,
 } from '../api'
 
+// ===== 八字与世界观常量 =====
 const tianGan = ['甲','乙','丙','丁','戊','己','庚','辛','壬','癸']
 const diZhi = ['子','丑','寅','卯','辰','巳','午','未','申','酉','戌','亥']
 const baziLabels = ['年柱', '月柱', '日柱', '时柱']
@@ -347,6 +386,7 @@ const baziKeys = [
   { gan: 'hourGan', zhi: 'hourZhi' },
 ]
 
+// ===== 世界配置 =====
 const worlds = [
   { key: 'modern', name: '现代都市', icon: '🏙️', desc: '平凡世界，不凡人生' },
   { key: 'xianxia', name: '凡人修仙', icon: '⚔️', desc: '逆天改命，问道长生' },
@@ -354,28 +394,41 @@ const worlds = [
 ]
 
 const WORLD_NAMES = { modern: '现代都市', xianxia: '凡人修仙', bazi: '八字世界' }
-const worldIcons = { modern: '🏙️', xianxia: '⚔️', bazi: '☯️' }
+// ===== 稀有度与天赋工具 =====
 const rarityNames = { common: '普通', rare: '稀有', epic: '史诗', SS: '传说', S: '史诗', A: '稀有', B: '优良', C: '普通', D: '劣质' }
+// 获取天赋稀有度中文名
 function talentRarityText(t) { return rarityNames[t.rarity] || rarityNames[t.grade] || '普通' }
-function talentCssRarity(t) {
+// 获取天赋标签颜色类型（用于 el-tag 的 type 属性）
+function talentTagType(t) {
   const r = t.rarity || t.grade || 'C'
-  if (t.negative) return 'neg-' + r
-  return r
+  if (['epic', 'SS', 'S'].includes(r)) return 'danger'
+  if (['rare', 'A'].includes(r)) return 'warning'
+  return 'info'
 }
 
+// ===== 属性配置 =====
+// 现代世界属性：健康、家境、智慧、人缘、颜值
 const modernAttrConfig = { health: { label: '健康', emoji: '❤️' }, wealth: { label: '家境', emoji: '💰' }, intelligence: { label: '智慧', emoji: '🧠' }, social: { label: '人缘', emoji: '🏠' }, appearance: { label: '颜值', emoji: '✨' } }
+// 修仙世界属性：体质、战力、悟性、气运
 const xianxiaAttrConfig = { health: { label: '体质', emoji: '💪' }, strength: { label: '战力', emoji: '⚔️' }, intelligence: { label: '悟性', emoji: '🔮' }, luck: { label: '气运', emoji: '🍀' } }
+// 八字世界属性与现代世界相同
 const baziAttrConfig = modernAttrConfig
 
+// 所有属性的中文名映射（用于属性变化显示）
 const allAttrLabels = { health: '健康', wealth: '家境', intelligence: '智慧', family: '亲情', social: '人缘', appearance: '颜值', money: '金钱', happiness: '幸福感', strength: '战力', luck: '气运' }
 
+// ===== 计算属性 =====
+// 根据当前选择的世界返回对应的属性配置（用于创建角色时的属性分配）
 const attrConfig = computed(() => form.world === 'xianxia' ? xianxiaAttrConfig : modernAttrConfig)
+// 根据当前游戏的世界返回对应的属性配置（用于游戏中属性栏展示）
 const currentAttrConfig = computed(() => {
   if (!gameData.value.world) return modernAttrConfig
   if (gameData.value.world === 'xianxia') return xianxiaAttrConfig
   return baziAttrConfig
 })
+// 当前世界中文名
 const currentWorldName = computed(() => WORLD_NAMES[gameData.value.world] || WORLD_NAMES[form.world] || '')
+// 结局时间线，过滤掉平淡无奇的事件
 const decisionTimeline = computed(() => {
   const plainPhrases = ['平平无奇', '波澜不惊', '平淡', '平凡', '岁月静好', '平稳', '中规中矩', '按部就班', '没有遇到', '日常修炼', '修为稳步', '潜心修炼', '闭关苦修', '灵力缓缓', '流年平稳', '命理无大波动', '运势平平', '流年无冲无合', '五行调和', '命局安稳']
   return (ending.value.timeline || []).filter(t => {
@@ -383,11 +436,14 @@ const decisionTimeline = computed(() => {
     return !plainPhrases.some(p => t.event.includes(p))
   })
 })
+// 属性分配总点数：修仙世界12点，其他15点
 const totalPoints = computed(() => form.world === 'xianxia' ? 12 : 15)
+// 属性分配剩余点数
 const remainingPoints = computed(() => {
   if (form.world === 'bazi') return 0
   return totalPoints.value - Object.values(form.attrs).reduce((a, b) => a + b, 0)
 })
+// 是否满足创建游戏的条件：性别必选，八字世界需完整八字，其他世界需点数用完
 const canCreate = computed(() => {
   if (!form.gender) return false
   if (form.world === 'bazi') {
@@ -396,6 +452,7 @@ const canCreate = computed(() => {
   return remainingPoints.value === 0
 })
 
+// ===== 响应式状态 =====
 const step = ref('world')
 const form = reactive({
   world: '', gender: '男', nickname: '',
@@ -443,7 +500,12 @@ const typewriterText = ref('')
 const typewriterIndex = ref(0)
 const typewriterItem = ref(null)
 const typewriterTimer = ref(null)
+const gameFinishedButNotSummarized = ref(false)
+const finishedGameData = ref(null)
 
+// ===== 工具与页面跳转函数 =====
+
+// 随机生成中文昵称，根据性别选男名或女名
 function randomNickname() {
   const surnames = ['张','李','王','刘','陈','杨','赵','黄','周','吴','徐','孙','胡','朱','高','林','何','郭','马','罗','梁','宋','郑','谢','韩','唐','冯','于','董','萧','程','曹','袁','邓','许','傅','沈','曾','彭','吕','苏','卢','蒋','蔡','贾','丁','魏','薛','叶','阎']
   const maleNames = ['小明','小华','小强','小刚','小军','子涵','梓轩','浩然','子豪','雨泽','思源','博文','天翔','明哲','志远','思远','嘉豪','宇航','宇轩','锦程','昊天','星辰','清风','长安','无忧','逍遥','墨白','俊杰','伟强','建国','志强','文博','天宇','浩宇','子墨','一凡','泽宇','晨阳']
@@ -451,18 +513,48 @@ function randomNickname() {
   const names = form.gender === '女' ? femaleNames : maleNames
   form.nickname = surnames[Math.floor(Math.random() * surnames.length)] + names[Math.floor(Math.random() * names.length)]
 }
+// 跳转到天赋抽取步骤，重置相关状态
 function goToTalents() { step.value = 'talents'; drawnTalents.value = []; selectedTalent.value = null; selectedIdx.value = -1; drawRarity.value = ''; drawNegative.value = false }
+// 跳转到属性分配步骤，根据世界类型初始化属性字段
 function goToAttrs() {
   if (form.world === 'xianxia') form.attrs = { health: 0, strength: 0, intelligence: 0, luck: 0 }
   else if (form.world === 'modern') form.attrs = { health: 0, wealth: 0, intelligence: 0, social: 0, appearance: 0 }
   step.value = 'attrs'
 }
-function adjAttr(key, delta) { const val = form.attrs[key] + delta; if (val < 0 || val > 5) return; if (delta > 0 && remainingPoints.value <= 0) return; form.attrs[key] = val }
+// 滑块拖动后修正属性值，确保总点数不超标
 function clampAttrs(changedKey) { const keys = Object.keys(attrConfig.value); let total = keys.reduce((s, k) => s + form.attrs[k], 0); if (total <= totalPoints.value) return; if (changedKey && form.attrs[changedKey] > 0) { form.attrs[changedKey] -= (total - totalPoints.value); if (form.attrs[changedKey] < 0) form.attrs[changedKey] = 0 } }
+function randomizeAttrs() {
+  const keys = Object.keys(attrConfig.value)
+  const total = totalPoints.value
+  const result = {}
+  keys.forEach(k => result[k] = 0)
+  let remaining = total
+  for (let i = 0; i < keys.length - 1; i++) {
+    const max = Math.min(5, remaining)
+    const val = Math.floor(Math.random() * (max + 1))
+    result[keys[i]] = val
+    remaining -= val
+  }
+  result[keys[keys.length - 1]] = Math.min(5, remaining)
+  if (remaining > 5) {
+    let overflow = remaining - 5
+    result[keys[keys.length - 1]] = 5
+    for (let i = 0; i < keys.length - 1 && overflow > 0; i++) {
+      const canAdd = 5 - result[keys[i]]
+      const add = Math.min(canAdd, overflow)
+      result[keys[i]] += add
+      overflow -= add
+    }
+  }
+  keys.forEach(k => form.attrs[k] = result[k])
+}
+// 点击天赋卡：未翻牌则翻牌，已翻牌则选中
 function handleCardClick(idx) { if (!drawnTalents.value[idx].revealed) drawnTalents.value[idx].revealed = true; else selectedIdx.value = idx }
+// 确认选中天赋并跳转到属性分配
 function handleRevealFate() { if (selectedIdx.value >= 0) { selectedTalent.value = { ...drawnTalents.value[selectedIdx.value] }; goToAttrs() } }
-function getAttrColor(val) { if (val >= 8) return '#67c23a'; if (val >= 5) return '#409eff'; if (val >= 3) return '#e6a23c'; return '#f56c6c' }
+// ===== 天赋抽取相关 =====
 
+// 抽取初始天赋卡牌，调用后端接口获取一组天赋卡
 async function doDrawTalents() {
   drawing.value = true
   try {
@@ -473,6 +565,7 @@ async function doDrawTalents() {
   drawing.value = false
 }
 
+// 刷新（换一张）指定位置的天赋卡，排除已有天赋名
 async function refreshCard(idx) {
   refreshingIdx.value = idx
   try {
@@ -484,6 +577,9 @@ async function refreshCard(idx) {
   refreshingIdx.value = -1
 }
 
+// ===== 游戏创建与初始化 =====
+
+// 创建游戏并初始化故事：提交角色信息→创建游戏→流式获取初始故事
 async function createAndEnter() {
   if (!form.nickname) randomNickname()
   creating.value = true
@@ -519,6 +615,9 @@ async function createAndEnter() {
   creating.value = false
 }
 
+// ===== 游戏进行与选择 =====
+
+// 开始游戏（点击背景故事后触发），发送 start 选择并处理结果
 async function startGame() {
   choosing.value = true
   try {
@@ -527,12 +626,13 @@ async function startGame() {
     if (res.code === 200) {
       gameStarted.value = true; lastResult.value = res.data; attrsBeforeResponse.value = { ...displayAttrs.value }; gameData.value.attrs = res.data.attrs; gameData.value.age = res.data.age; gameData.value.timeline = res.data.timeline || gameData.value.timeline
       if (res.data.isFinished) { currentEvent.value = null; step.value = 'ending'; ending.value = { finalAttrs: res.data.attrs, timeline: gameData.value.timeline, ending: {} }; endingLoading.value = true; try { const finRes = await lifeFinish({ gameId: gameData.value.gameId }); if (finRes.code === 200) ending.value = finRes.data } catch (e) {} endingLoading.value = false }
-      else { feedItems.value.push({ type: 'log', age: 0, text: `出生：${background.value}`, attrChange: {} }); buildPendingItems(res.data, prevLen); revealNext() }
+      else {         feedItems.value.push({ type: 'log', age: -1, text: `出生：${background.value}`, attrChange: {} }); buildPendingItems(res.data, prevLen); revealNext() }
     } else ElMessage.error(res.msg || '启动失败')
   } catch (e) { ElMessage.error('启动失败：' + (e.message || '网络错误')) }
   choosing.value = false
 }
 
+// 做出人生选择：发送选择请求（支持流式响应），处理结果并更新动态
 async function doChoose(choiceId) {
   const lastEventItem = [...feedItems.value].reverse().find(i => i.type === 'event')
   const choiceText = lastEventItem?.event?.choices?.find(c => c.id === choiceId)?.text || choiceId
@@ -564,16 +664,19 @@ async function doChoose(choiceId) {
       gameData.value.isFinished = true; currentEvent.value = null
       buildPendingItems(resData, prevLen); revealAll()
       displayAttrs.value = { ...resData.attrs }
-      step.value = 'ending'
-      ending.value = { finalAttrs: resData.attrs, timeline: gameData.value.timeline, ending: {} }; endingLoading.value = true
-      try { const finRes = await lifeFinish({ gameId: gameData.value.gameId }); if (finRes.code === 200) ending.value = finRes.data } catch (e) {}
-      endingLoading.value = false
+      gameFinishedButNotSummarized.value = true
+      finishedGameData.value = { finalAttrs: resData.attrs, timeline: gameData.value.timeline }
+      feedItems.value.push({ type: 'death_hint', text: '点击任意处查看人生总结...' })
+      scrollFeed()
     } else if (resData.shouldDrawTalent) { buildPendingItems(resData, prevLen); revealNext(); await triggerMidDraw(resData.shouldDrawTalent) }
     else { buildPendingItems(resData, prevLen); revealNext() }
   } catch (e) { ElMessage.error('请求失败') }
   choosing.value = false
 }
 
+// ===== 游戏中途抽天赋 =====
+
+// 触发中途天赋抽取，获取天赋卡牌并显示弹窗
 async function triggerMidDraw(age) {
   try {
     const res = await lifeMidGameDraw({ gameId: gameData.value.gameId, age })
@@ -581,37 +684,56 @@ async function triggerMidDraw(age) {
   } catch (e) {}
 }
 
+// 中途抽天赋时刷新（换一张）指定卡牌
 async function doMidRefresh(idx) {
   midRefreshing.value = idx
   try { const excludeNames = midDrawCards.value.map(t => t.name); const res = await lifeRefreshTalent({ world: gameData.value.world, rarity: midDrawRarity.value, excludeNames, isNegative: midDrawNegative.value }); if (res.code === 200) midDrawCards.value[idx] = { ...res.data.card, rarity: res.data.card.grade || res.data.card.rarity, revealed: true, refreshed: true }; else ElMessage.warning(res.msg || '刷新失败') } catch (e) { ElMessage.error('刷新失败') }
   midRefreshing.value = -1
 }
 
+// 中途抽天赋时确认选择，提交天赋并更新角色天赋列表
 async function doMidSelect(idx) {
   const talent = midDrawCards.value[idx]
-  try { const res = await lifeMidGameSelect({ gameId: gameData.value.gameId, age: midDrawAge.value, talent: { name: talent.name, grade: talent.grade || talent.rarity, rarity: talent.grade || talent.rarity, desc: talent.desc, effect: talent.effect || {}, negative: talent.negative } }); if (res.code === 200) { midDrawSelected.value = talent; gameData.value.talents = res.data.talents } else ElMessage.warning(res.msg || '选择失败') } catch (e) { ElMessage.error('选择失败') }
+  try { const res = await lifeMidGameSelect({ gameId: gameData.value.gameId, age: midDrawAge.value, talent: { name: talent.name, grade: talent.grade || talent.rarity, rarity: talent.grade || talent.rarity, desc: talent.desc, effect: talent.effect || {}, negative: talent.negative } }); if (res.code === 200) { midDrawSelected.value = talent; gameData.value.talents = res.data.talents } else ElMessage.warning(res.msg || '选择失败')   } catch (e) { ElMessage.error('选择失败') }
 }
 
+// ===== 游戏重启与重置 =====
+
+// 重新开始游戏（游戏进行中点击重新开始），调用后端重启接口
 async function doRestart() {
   restarting.value = true
   try { const res = await lifeRestart({ gameId: gameData.value.gameId }); if (res.code === 200) { step.value = 'world'; resetForm() } else ElMessage.error(res.msg) } catch (e) { ElMessage.error('重启失败') }
   restarting.value = false
 }
 
+// 结局页面"再来一次"，重置所有状态回到世界选择
 function startOver() { step.value = 'world'; resetForm() }
+// 重置表单及所有游戏状态到初始值
 function resetForm() {
   form.world = ''; form.gender = '男'; form.nickname = form.nickname; form.attrs = { health: 0, wealth: 0, intelligence: 0, family: 0, appearance: 0 }; form.bazi = { yearGan: '', yearZhi: '', monthGan: '', monthZhi: '', dayGan: '', dayZhi: '', hourGan: '', hourZhi: '' }
-  drawnTalents.value = []; selectedTalent.value = null; selectedIdx.value = -1; drawRarity.value = ''; gameData.value = { attrs: {}, talents: [], timeline: [], world: '' }; displayAttrs.value = {}; attrsBeforeResponse.value = {}; background.value = ''; currentEvent.value = null; lastResult.value = null; ending.value = { ending: {}, finalAttrs: {}, timeline: [] }; gameStarted.value = false; feedItems.value = []; pendingItems.value = []
+  drawnTalents.value = []; selectedTalent.value = null; selectedIdx.value = -1; drawRarity.value = ''; gameData.value = { attrs: {}, talents: [], timeline: [], world: '' }; displayAttrs.value = {}; attrsBeforeResponse.value = {}; background.value = ''; currentEvent.value = null; lastResult.value = null; ending.value = { ending: {}, finalAttrs: {}, timeline: [] }; gameStarted.value = false; feedItems.value = []; pendingItems.value = []; gameFinishedButNotSummarized.value = false; finishedGameData.value = null
 }
 
+// ===== 动态消息与打字机效果 =====
+
+// 根据后端响应构建待显示的消息队列（时间线条目 + 偶遇 + 事件）
 function buildPendingItems(data, prevLen) {
   const items = []; const newEntries = (data.timeline || []).slice(prevLen)
-  for (const entry of newEntries) items.push({ type: 'log', age: entry.age, text: entry.event, attrChange: entry.attrChange || {} })
+  const plainPhrases = ['平淡的一年', '生活费', '时光飞逝', '悄然流逝']
+  for (const entry of newEntries) {
+    const text = entry.event || ''
+    if (!text) continue
+    if (data.isFinished || data.nextEvent === null) {
+      if (plainPhrases.some(p => text.includes(p))) continue
+    }
+    items.push({ type: 'log', age: entry.age, text, attrChange: entry.attrChange || {} })
+  }
   if (data.encounter) items.push({ type: 'encounter', encounter: data.encounter })
   if (data.nextEvent) items.push({ type: 'event', event: data.nextEvent })
   pendingItems.value = items
 }
 
+// 一次性揭示所有待显示消息（游戏结束时使用），直接更新属性和消息列表
 function revealAll() {
   while (pendingItems.value.length > 0) {
     const item = pendingItems.value.shift()
@@ -634,6 +756,7 @@ function revealAll() {
   scrollFeed()
 }
 
+// 逐条揭示下一条待显示消息，对长文本启用打字机效果
 function revealNext() { 
   if (pendingItems.value.length === 0) return; 
   const item = pendingItems.value.shift(); 
@@ -662,9 +785,13 @@ function revealNext() {
   } else {
     feedItems.value.push(item); 
     scrollFeed();
+    if (item.type === 'encounter' || (item.type === 'log' && item.text && item.text.length <= 10)) {
+      setTimeout(() => revealNext(), 300);
+    }
   }
 }
 
+// 启动打字机定时器，逐字显示文本
 function startTypewriter() {
   if (typewriterTimer.value) clearInterval(typewriterTimer.value);
   typewriterTimer.value = setInterval(() => {
@@ -689,6 +816,7 @@ function startTypewriter() {
   }, 30);
 }
 
+// 点击消息区域：如果正在打字则直接完成，否则揭示下一条待显示消息
 function onFeedClick() { 
   if (typewriterTimer.value) {
     clearInterval(typewriterTimer.value);
@@ -701,15 +829,30 @@ function onFeedClick() {
     typewriterItem.value = null;
     return;
   }
+  if (gameFinishedButNotSummarized.value) {
+    gameFinishedButNotSummarized.value = false
+    step.value = 'ending'
+    ending.value = { ...finishedGameData.value, ending: {} }
+    endingLoading.value = true
+    lifeFinish({ gameId: gameData.value.gameId }).then(finRes => {
+      if (finRes.code === 200) ending.value = finRes.data
+    }).catch(() => {}).finally(() => { endingLoading.value = false })
+    return
+  }
   if (pendingItems.value.length > 0 && !choosing.value) revealNext() 
 }
+// 滚动消息列表到底部
 function scrollFeed() { nextTick(() => { const el = feedRef.value; if (el) el.scrollTop = el.scrollHeight }) }
 
+// ===== 排行榜 =====
+
+// 跳转到排行榜页面并加载数据
 async function goToLeaderboard() {
   step.value = 'leaderboard'
   await fetchLeaderboard()
 }
 
+// 请求排行榜数据，支持按世界和排序方式筛选
 async function fetchLeaderboard() {
   leaderboardLoading.value = true
   try {
@@ -721,8 +864,10 @@ async function fetchLeaderboard() {
   leaderboardLoading.value = false
 }
 
+// 排行榜筛选条件变更时重新加载数据
 function onLeaderboardFilter() { fetchLeaderboard() }
 
+// 根据排名返回对应图标（前三名用奖牌 emoji）
 function getRankIcon(idx) {
   if (idx === 0) return '🥇'
   if (idx === 1) return '🥈'
@@ -846,8 +991,11 @@ function getRankIcon(idx) {
 .bazi-section { max-width: 560px; margin: 0 auto 28px; }
 .bazi-title { font-size: 20px; font-weight: 700; color: #6366f1; margin-bottom: 20px; }
 .bazi-label { font-size: 16px; color: #64748b; text-align: right; padding-top: 12px; }
-.points-info { font-size: 20px; color: #6366f1; margin-bottom: 28px; font-weight: 600; }
+.points-info { font-size: 20px; color: #6366f1; margin-bottom: 28px; font-weight: 600; display: flex; align-items: center; justify-content: center; position: relative; }
 .points-info .warn { color: #ef4444; }
+.points-text { flex: 1; text-align: center; }
+.btn-random { font-size: 14px; color: #6366f1; border-color: #6366f1; background: transparent; position: absolute; right: 0; }
+.btn-random:hover { color: #fff; background: #6366f1; border-color: #6366f1; }
 .attr-list { width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
 .attr-row { display: flex; align-items: center; gap: 14px; }
 .attr-emoji { font-size: 28px; width: 40px; text-align: center; }
@@ -879,10 +1027,10 @@ function getRankIcon(idx) {
 .click-hint { margin-top: 32px; text-align: center; color: #94a3b8; font-size: 16px; animation: pulse-hint 2s ease-in-out infinite; }
 @keyframes pulse-hint { 0%, 100% { opacity: 0.5; } 50% { opacity: 1; } }
 .feed-panel { padding: 0; cursor: pointer; }
-.feed-list { padding: 24px; }
+.feed-list { padding: 16px 12px; }
 .feed-item { margin-bottom: 24px; animation: fadeInUp 0.5s ease; }
 @keyframes fadeInUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
-.feed-entry { padding: 12px 16px; background: #f8fafc; border-radius: 12px; border-left: 4px solid #6366f1; width: 100%; box-sizing: border-box; }
+.feed-entry { padding: 12px 16px; background: #f8fafc; border-radius: 12px; width: 100%; box-sizing: border-box; }
 .feed-age { font-size: 11px; color: #6366f1; font-weight: 700; margin-bottom: 4px; text-transform: uppercase; letter-spacing: 1px; }
 .feed-text { font-size: 13px; color: #334155; line-height: 1.5; }
 .feed-changes { margin-top: 12px; display: flex; gap: 10px; flex-wrap: wrap; }
@@ -1020,6 +1168,8 @@ function getRankIcon(idx) {
 .encounter-name { font-size: 15px; font-weight: 700; color: #92400e; }
 .encounter-talents { font-size: 12px; color: #b45309; }
 .encounter-summary { font-size: 13px; color: #78350f; line-height: 1.5; }
+.feed-death-hint { text-align: center; padding: 20px; animation: pulse-hint 2s ease-in-out infinite; }
+.death-hint-text { font-size: 16px; color: #6366f1; font-weight: 600; }
 
 @media (max-width: 375px) {
   .section-title { font-size: 20px; }

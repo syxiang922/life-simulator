@@ -4,40 +4,42 @@ import random
 import logging
 from datetime import datetime
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from database import get_db
-from models.game import LifeGame
+from models.game import Game
 from services.game_service import (
-    draw_talents, refresh_single, WORLD_NAMES, WORLD_ATTRS,
-    WORLD_TOTAL_POINTS, AGE_CONSTRAINTS, MID_GAME_DRAW_AGES,
-    DEFAULT_MAINLINES,
-    used_events, apply_talent_bonus, ensure_min_choices, get_next_age,
-    is_key_event, get_should_draw, get_world_hint, call_ai, call_ai_stream,
-    generate_year_events, get_db_event_with_choices,
-    build_fortune_and_era_hints, process_ai_result_side_effects,
-    SYSTEM_PROMPT, JSON_TEMPLATE,
+    WORLD_NAMES, WORLD_ATTRS, WORLD_TOTAL_POINTS,
+    DEFAULT_CHOICES, used_events, apply_talent_bonus, ensure_min_choices,
+    get_next_age, is_key_event, get_should_draw, get_world_hint,
+    call_ai, call_ai_stream, generate_year_events, calculate_init_money,
+    build_fortune_and_era_hints, MAINLINE_SWITCH_AGES,
+    process_ai_result_side_effects,
+    SYSTEM_PROMPT, JSON_TEMPLATE, AGE_CONSTRAINTS,
+    draw_talents, refresh_single, MID_GAME_DRAW_AGES,
 )
 from systems.talent_slots import apply_talent_decay, try_add_talent
-from systems.world_system import get_world_year, generate_era_prompt_context
-from systems.legacy import (
-    save_legacy, get_legacy, get_karma, update_karma,
-    apply_karma_to_new_game, consume_legacy, get_inheritance_bonus,
+from systems.realm import (
+    get_stage_full_name, get_lifespan, get_event_interval,
+    is_peak_stage, should_breakthrough, calculate_next_event_age,
+    get_meditation_text, get_realm_info,
 )
-from systems.economy import get_life_points, add_life_points, get_points_reward, get_shop_items, purchase_shop_item
-from systems.social import generate_comments, save_comments, get_comments
+from systems.world_system import get_world_year, generate_era_prompt_context
+from systems.social import generate_comments
 from systems.analytics import (
     record_death_cause, record_age_at_death, record_world_played,
-    save_diary_entry, get_diary_entries, generate_deathbed_review, get_all_stats,
+    save_diary_entry, generate_deathbed_review,
 )
-from systems.relationship import update_relation, get_relation, get_all_relationships, check_relation_triggers
-from systems.fortune import init_year_fortune, get_year_fortune, should_trigger_bad_luck
-from cache import (
-    set_player_online, remove_player_offline, get_all_online_players,
-    update_leaderboard,
+from systems.legacy import (
+    save_legacy, get_karma, apply_karma_to_new_game,
+    consume_legacy, get_inheritance_bonus,
 )
-from event_matcher import GameContext, calculate_encounter_probability
+from cache import set_player_online, remove_player_offline, update_leaderboard
+from event_matcher import GameContext, calculate_encounter_probability, match_events
 from log_service import send_log
+from ai_prompts import INIT_STORY_PROMPT_TEMPLATE, STORY_PROMPT_TEMPLATE, ENCOUNTER_PROMPT_TEMPLATE, FINISH_PROMPT_TEMPLATE
+from utils import make_resp
+from routes.helpers import _apply_attr, _third_person
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/life", tags=["life"])
@@ -105,7 +107,7 @@ async def mid_game_draw_endpoint(req: Request, db: Session = Depends(get_db)):
     if age not in MID_GAME_DRAW_AGES:
         return make_resp(400, msg=f"{age}岁没有天赋抽取机会")
 
-    game = db.query(LifeGame).filter(LifeGame.game_id == game_id).first()
+    game = db.query(Game).filter(Game.game_id == game_id).first()
     if not game:
         return make_resp(404, msg="游戏不存在")
     if game.is_finished:
@@ -138,7 +140,7 @@ async def mid_game_select_endpoint(req: Request, db: Session = Depends(get_db)):
     if age not in MID_GAME_DRAW_AGES:
         return make_resp(400, msg="无效年龄")
 
-    game = db.query(LifeGame).filter(LifeGame.game_id == game_id).first()
+    game = db.query(Game).filter(Game.game_id == game_id).first()
     if not game:
         return make_resp(404, msg="游戏不存在")
     if game.is_finished:
@@ -248,21 +250,6 @@ async def create_game_endpoint(req: Request, db: Session = Depends(get_db)):
             if k != "happiness" and isinstance(default_attrs[k], (int, float)):
                 default_attrs[k] = max(0, round(default_attrs[k] * 0.5))
 
-    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    game = LifeGame(
-        game_id=game_id, world=world, name="你", gender=gender,
-        attrs={**default_attrs, "happiness": 50, "money": init_money}, talents=talents or [],
-        bazi=bazi if world == "bazi" else None,
-        age=0, phase="birth", is_finished=0, timeline=[],
-        current_event=None, user_id=None, nickname=nickname or "",
-        life_state=init_life_state,
-        category_weights={},
-        created_at=now, updated_at=now,
-    )
-    db.add(game)
-    db.commit()
-    db.refresh(game)
-
     talent_tags = set()
     for t in (talents or []):
         effect = t.get("effect", {})
@@ -270,6 +257,19 @@ async def create_game_endpoint(req: Request, db: Session = Depends(get_db)):
             talent_tags.add(tag)
 
     init_life_state = {"in_school": True, "single": True, "player_tags": list(talent_tags)}
+
+    game = Game(
+        game_id=game_id, world=world, gender=gender,
+        attrs={**default_attrs, "happiness": 50, "money": init_money}, talents=talents or [],
+        bazi=bazi if world == "bazi" else None,
+        age=0, phase="birth", is_finished=0, timeline=[],
+        current_event=None, nickname=nickname or "",
+        life_state=init_life_state,
+        category_weights={},
+    )
+    db.add(game)
+    db.commit()
+    db.refresh(game)
 
     set_player_online(game_id, {
         "world": world, "gender": gender, "nickname": nickname,
@@ -296,7 +296,7 @@ async def init_story_endpoint(req: Request, db: Session = Depends(get_db)):
     body = await req.json()
     game_id = body.get("gameId")
 
-    game = db.query(LifeGame).filter(LifeGame.game_id == game_id).first()
+    game = db.query(Game).filter(Game.game_id == game_id).first()
     if not game:
         return make_resp(404, msg="游戏不存在")
     if game.is_finished:
@@ -368,7 +368,7 @@ async def choose_endpoint(req: Request, db: Session = Depends(get_db)):
     choice_id = body.get("choiceId")
     custom_choice = body.get("customChoice")
 
-    game = db.query(LifeGame).filter(LifeGame.game_id == game_id).first()
+    game = db.query(Game).filter(Game.game_id == game_id).first()
     if not game:
         return make_resp(404, msg="游戏不存在")
     if game.is_finished:
@@ -381,11 +381,11 @@ async def choose_endpoint(req: Request, db: Session = Depends(get_db)):
 
     def get_random_encounter(db_session, world, exclude_id):
         import random as _rand
-        q = db_session.query(LifeGame).filter(
-            LifeGame.is_finished == 1, LifeGame.score > 0, LifeGame.game_id != exclude_id
+        q = db_session.query(Game).filter(
+            Game.is_finished == 1, Game.score > 0, Game.game_id != exclude_id
         )
         if world in ("modern", "xianxia", "bazi"):
-            q = q.filter(LifeGame.world == world)
+            q = q.filter(Game.world == world)
         cnt = q.count()
         if cnt == 0:
             return None
@@ -406,19 +406,8 @@ async def choose_endpoint(req: Request, db: Session = Depends(get_db)):
             attrs_str = json.dumps(game.attrs, ensure_ascii=False)
             bg_str = game.background or "普通家庭"
 
-            fortune_hint, era_hint, fortune_data, bad_luck_event = build_fortune_and_era_hints(game.game_id, first_age, game.world)
-
-            json_template = json.dumps({"log": f"时光飞逝,你{first_age}岁了", "attrChange": {}, "isDead": False, "nextEvent": {"age": first_age, "title": "标题", "description": "描述", "choices": [{"id": "a", "text": "A"}, {"id": "b", "text": "B"}, {"id": "c", "text": "C"}]}}, ensure_ascii=False)
-            user_prompt = STORY_PROMPT_TEMPLATE.format(
-                player_stats_json=attrs_str,
-                current_event_title="出生",
-                player_choice_text="开始人生",
-                age=first_age,
-                world_name=world_name,
-                json_template=json_template,
-                fortune_hint=fortune_hint,
-                era_hint=era_hint,
-            )
+            json_template = json.dumps({"log": f"你{first_age}岁了", "attrChange": {}, "isDead": False, "nextEvent": {"age": first_age, "title": "标题", "description": "描述", "choices": [{"id": "a", "text": "A"}, {"id": "b", "text": "B"}, {"id": "c", "text": "C"}]}}, ensure_ascii=False)
+            user_prompt = f"【{world_name}】你，{game.gender}性，{first_age}岁，属性{attrs_str}\n出生背景：{bg_str}\n根据出生背景，生成{first_age}岁时发生的第一个事件（标题+描述30字内+3选项每项5字内），并计算属性变化。事件必须从幼儿视角描述。\n\nJSON：{json_template}"
 
             ai_result = await call_ai(SYSTEM_PROMPT, user_prompt)
             attr_change = ai_result.get("attrChange", {})
@@ -438,21 +427,34 @@ async def choose_endpoint(req: Request, db: Session = Depends(get_db)):
                     _apply_attr(new_attrs, k, v)
 
             timeline = list(game.timeline or [])
-            for a in range(0, first_age):
-                year_events = generate_year_events(game.talents, game.world, a, game.life_state, db=db)
-                for evt in year_events:
-                    evt_attr = evt.get("attr", {})
-                    for k, v in evt_attr.items():
-                        if k in new_attrs:
-                            _apply_attr(new_attrs, k, v)
-                    timeline.append({"age": a, "event": evt["text"], "attrChange": evt_attr})
             timeline.append({"age": first_age, "event": ai_result.get("log", ""), "attrChange": merged})
 
             process_ai_result_side_effects(game.game_id, first_age, ai_result, "出生", game)
 
+            state_change = ai_result.get("stateChange", {})
+            if state_change:
+                current_state = dict(game.life_state or {})
+                player_tags = list(current_state.get("player_tags", []))
+                if isinstance(state_change, dict):
+                    to_add = state_change.get("add", [])
+                    to_remove = state_change.get("remove", [])
+                    for s in to_add:
+                        current_state[s] = True
+                        if s not in player_tags:
+                            player_tags.append(s)
+                    for s in to_remove:
+                        current_state.pop(s, None)
+                        if s in player_tags:
+                            player_tags.remove(s)
+                else:
+                    current_state.update(state_change)
+                current_state["player_tags"] = player_tags
+                game.life_state = current_state
+
             game.attrs = new_attrs
             game.timeline = timeline
             game.age = first_age
+            game.phase = "playing"
             game.current_event = ensure_min_choices(ai_result.get("nextEvent"))
             game.updated_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             db.commit()
@@ -463,7 +465,6 @@ async def choose_endpoint(req: Request, db: Session = Depends(get_db)):
                 "attrChange": merged, "timeline": game.timeline,
                 "nextEvent": game.current_event, "isFinished": False,
                 "shouldDrawTalent": get_should_draw(game.mid_game_draws, 0, game.age),
-                "fortune": fortune_data,
                 "comments": ai_result.get("_comments", []),
             }
 
@@ -481,387 +482,337 @@ async def choose_endpoint(req: Request, db: Session = Depends(get_db)):
         new_attrs = dict(game.attrs) if game.attrs else {}
         if "money" not in new_attrs:
             new_attrs["money"] = 0
-        result_log = f'你选择了"{choice_text}"。'
         attr_change = {}
-        loop_count = 0
 
-        while loop_count < 10:
-            loop_count += 1
-            next_age = get_next_age(game.age)
+        next_age = get_next_age(game.age)
 
-            use_ai = is_key_event(game.age, next_age)
+        fortune_hint, era_hint, fortune_data, bad_luck_event = build_fortune_and_era_hints(game.game_id, next_age, game.world)
 
-            fortune_hint, era_hint, fortune_data, bad_luck_event = build_fortune_and_era_hints(game.game_id, next_age, game.world)
+        decayed_talents = apply_talent_decay(game.talents or [], next_age)
 
-            decayed_talents = apply_talent_decay(game.talents or [], next_age)
+        ctx = GameContext(
+            age=next_age, attrs=new_attrs, talents=game.talents or [],
+            life_state=game.life_state or {}, world=game.world,
+        )
+        ctx._used_events = used_events
+
+        matched_event = match_events(ctx, top_n=1, event_type="choice") if random.random() < 0.7 else None
+
+        if matched_event:
+            choices = matched_event.get("choices", [])
+            attr_changes_list = matched_event.get("attr_changes", [{}] * len(choices))
+            ai_attr_change = attr_changes_list[0] if attr_changes_list else {}
+            world_attrs = WORLD_ATTRS.get(game.world, {})
+            ai_attr_change = {k: v for k, v in ai_attr_change.items() if k in world_attrs or k == "money"}
+
+            t_bonus = apply_talent_bonus(decayed_talents, ai_attr_change)
+            attr_change = dict(ai_attr_change)
+            for k, v in t_bonus.items():
+                attr_change[k] = attr_change.get(k, 0) + v
+            for k, v in ai_attr_change.items():
+                _apply_attr(new_attrs, k, v)
+            for k, v in t_bonus.items():
+                if k in new_attrs:
+                    _apply_attr(new_attrs, k, v)
+
+            event_text_for_comments = f"{matched_event.get('title', '')} {matched_event.get('content', '')[:100]}"
+            comments = generate_comments(event_text_for_comments, count=3)
+
+            save_diary_entry(game.game_id, next_age, f"{current_event['title']} → {matched_event.get('title', '')}"[:200])
+
+            choice_entry = {"age": next_age, "event": f"你选择了「{choice_text}」"}
+            insert_idx = len(timeline)
+            for i in range(len(timeline) - 1, -1, -1):
+                if timeline[i].get("age") == next_age:
+                    insert_idx = i
+            timeline.insert(insert_idx, choice_entry)
+            game.current_event = ensure_min_choices({
+                "age": next_age, "title": matched_event.get("title", ""),
+                "description": matched_event.get("content", ""),
+                "choices": choices,
+            })
+            if game.current_event:
+                game.current_event["age"] = next_age
+            game.age = next_age
+            game.phase = "playing"
+            game.attrs = new_attrs
+            game.timeline = timeline
+
+            event_tags = current_event.get("tags", []) or matched_event.get("tags", [])
+            if event_tags:
+                weights = dict(game.category_weights or {})
+                for tag in event_tags:
+                    weights[tag] = weights.get(tag, 0) + 1
+                game.category_weights = weights
+
+            game.timeline = timeline
 
             year_events = generate_year_events(decayed_talents, game.world, next_age, game.life_state, db=db)
             for evt in year_events:
                 evt_attr = evt.get("attr", {})
                 for k, v in evt_attr.items():
-                    if k in new_attrs:
-                        _apply_attr(new_attrs, k, v)
+                    if k in new_attrs: _apply_attr(new_attrs, k, v)
                 timeline.append({"age": next_age, "event": evt["text"], "attrChange": evt_attr})
 
             if bad_luck_event:
                 timeline.append({"age": next_age, "event": f"倒霉透顶：{bad_luck_event}", "attrChange": {"money": -random.randint(50, 500)}})
                 _apply_attr(new_attrs, "money", -random.randint(50, 500))
 
-            if next_age > 80 or (next_age > 75 and random.random() < 0.3) or new_attrs.get("health", 1) <= 0:
-                if new_attrs.get("health", 1) <= 0:
-                    new_attrs["health"] = 0
-                death_desc = "你的身体终于承受不住，永远地闭上了双眼..." if new_attrs.get("health", 0) <= 0 else "岁月不饶人，你平静地走完了这一生..."
-                timeline.append({"age": next_age, "event": death_desc})
+            game.attrs = new_attrs
+            game.timeline = timeline
+            game.updated_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            db.commit()
+            used_events.add(matched_event["id"])
+            result = {
+                "gameId": game.game_id, "age": game.age, "phase": game.phase,
+                "log": matched_event.get("title", ""), "attrs": game.attrs,
+                "attrChange": attr_change, "timeline": game.timeline,
+                "nextEvent": game.current_event, "isFinished": False,
+                "shouldDrawTalent": get_should_draw(game.mid_game_draws, prev_age, game.age),
+                "fortune": fortune_data,
+                "comments": comments,
+            }
+            return result
 
-                death_cause = "疾病" if new_attrs.get("health", 0) <= 0 else "自然老死"
-                record_death_cause(death_cause)
-                record_age_at_death(next_age)
-                record_world_played(game.world)
-                save_legacy(game.game_id, {
-                    "age": next_age, "attrs": new_attrs,
-                    "ending_title_name": game.ending_title_name or "",
-                    "death_cause": death_cause,
-                    "karma": get_karma(game.game_id),
-                    "talents": game.talents or [],
-                    "nickname": game.nickname or "",
-                    "score": 0,
-                })
-                deathbed = generate_deathbed_review(game.game_id)
-                timeline.append({"age": next_age, "event": deathbed[:200]})
+        encounter = None
+        encounter_prompt = ""
 
-                game.attrs = new_attrs
-                game.timeline = timeline
-                game.is_finished = 1
-                game.current_event = None
-                game.ending_title = "人生落幕"
-                game.phase = "dead"
-                game.age = next_age
-                game.updated_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                db.commit()
-                return {
-                    "gameId": game.game_id, "age": game.age, "phase": game.phase,
-                    "log": result_log, "attrs": game.attrs, "attrChange": attr_change,
-                    "timeline": game.timeline, "nextEvent": None, "isFinished": True,
-                }
+        enc_prob = calculate_encounter_probability(ctx)
+        if random.random() < enc_prob:
+            current_state = game.life_state or {}
+            met_encounters = current_state.get("met_encounters", {})
 
-            if use_ai:
-                ctx = GameContext(
-                    age=next_age, attrs=new_attrs, talents=game.talents or [],
-                    life_state=game.life_state or {}, world=game.world,
-                )
-                ctx._used_events = used_events
+            if met_encounters and random.random() < 0.5:
+                enc_id = random.choice(list(met_encounters.keys()))
+                enc_info = met_encounters[enc_id]
+                enc_lifespan = enc_info["lifespan"]
+                enc_appear_age = enc_info["appear_age"]
+                age_diff = enc_appear_age - enc_info["first_meet_age"]
+                enc_die_at_player_age = enc_lifespan - age_diff
 
-                db_event = None
-                matched_event = match_events(ctx, top_n=1, event_type="choice") if random.random() < 0.4 else None
+                if next_age <= enc_die_at_player_age:
+                    enc_game = db.query(Game).filter(Game.game_id == enc_id).first()
+                    if enc_game:
+                        enc_gender = enc_game.gender
+                        enc_talents = "、".join(t["name"] for t in (enc_game.talents or []))
+                        enc_title = enc_game.ending_title_name or ""
+                        enc_nickname = enc_game.nickname or ""
+                        enc_summary = (enc_game.ending_summary or "")[:150]
+                        enc_name = enc_nickname or enc_title or "神秘人"
+                        enc_current_age = next_age + age_diff
 
-                if matched_event:
-                    choices = matched_event.get("choices", [])
-                    attr_changes_list = matched_event.get("attr_changes", [{}] * len(choices))
-                    ai_attr_change = attr_changes_list[0] if attr_changes_list else {}
-                    world_attrs = WORLD_ATTRS.get(game.world, {})
-                    ai_attr_change = {k: v for k, v in ai_attr_change.items() if k in world_attrs or k == "money"}
+                        encounter_prompt = ENCOUNTER_PROMPT_TEMPLATE.format(
+                            location="路上",
+                            player_a_profile=f"姓名：{enc_name}，{enc_gender}性，{enc_current_age}岁，天赋：{enc_talents}，称号：{enc_title}",
+                        )
+            else:
+                encounter = get_random_encounter(db, game.world, game.game_id)
+                if encounter:
+                    enc_lifespan = encounter["age"]
+                    if enc_lifespan <= next_age:
+                        encounter = None
+                    else:
+                        enc_gender = encounter["gender"]
+                        enc_talents = encounter["talents"]
+                        enc_title = encounter["titleName"]
+                        enc_nickname = encounter.get("nickname", "")
+                        enc_summary = encounter["summary"]
+                        enc_name = enc_nickname or enc_title or "神秘人"
 
-                    t_bonus = apply_talent_bonus(decayed_talents, ai_attr_change)
-                    attr_change = dict(ai_attr_change)
-                    for k, v in t_bonus.items():
-                        attr_change[k] = attr_change.get(k, 0) + v
-                    for k, v in ai_attr_change.items():
-                        _apply_attr(new_attrs, k, v)
-                    for k, v in t_bonus.items():
-                        if k in new_attrs:
-                            _apply_attr(new_attrs, k, v)
-
-                    event_text_for_comments = f"{matched_event.get('title', '')} {matched_event.get('content', '')[:100]}"
-                    comments = generate_comments(event_text_for_comments, count=3)
-
-                    save_diary_entry(game.game_id, next_age, f"{current_event['title']} → {matched_event.get('title', '')}"[:200])
-
-                    choice_entry = {"age": game.age, "event": f"{current_event['title']} → {matched_event.get('title', '')}", "attrChange": attr_change}
-                    insert_idx = len(timeline)
-                    for i in range(len(timeline) - 1, -1, -1):
-                        if timeline[i].get("age") == next_age:
-                            insert_idx = i
-                    timeline.insert(insert_idx, choice_entry)
-                    game.current_event = ensure_min_choices({
-                        "age": next_age, "title": matched_event.get("title", ""),
-                        "description": matched_event.get("content", ""),
-                        "choices": choices,
-                    })
-                    if game.current_event:
-                        game.current_event["age"] = next_age
-                    game.age = next_age
-                    game.attrs = new_attrs
-                    game.timeline = timeline
-                    game.updated_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                    db.commit()
-                    used_events.add(matched_event["id"])
-                    result = {
-                        "gameId": game.game_id, "age": game.age, "phase": game.phase,
-                        "log": matched_event.get("title", ""), "attrs": game.attrs,
-                        "attrChange": attr_change, "timeline": game.timeline,
-                        "nextEvent": game.current_event, "isFinished": False,
-                        "shouldDrawTalent": get_should_draw(game.mid_game_draws, prev_age, game.age),
-                        "fortune": fortune_data,
-                        "comments": comments,
-                    }
-                    return result
-
-                encounter = None
-                encounter_prompt = ""
-
-                enc_prob = calculate_encounter_probability(ctx)
-                if random.random() < enc_prob:
-                    current_state = game.life_state or {}
-                    met_encounters = current_state.get("met_encounters", {})
-
-                    if met_encounters and random.random() < 0.5:
-                        enc_id = random.choice(list(met_encounters.keys()))
-                        enc_info = met_encounters[enc_id]
-                        enc_lifespan = enc_info["lifespan"]
-                        enc_appear_age = enc_info["appear_age"]
-                        age_diff = enc_appear_age - enc_info["first_meet_age"]
+                        enc_appear_age = max(1, enc_lifespan // 2 + random.randint(-3, 3))
+                        age_diff = enc_appear_age - next_age
                         enc_die_at_player_age = enc_lifespan - age_diff
 
-                        if next_age <= enc_die_at_player_age:
-                            enc_game = db.query(LifeGame).filter(LifeGame.game_id == enc_id).first()
-                            if enc_game:
-                                enc_gender = enc_game.gender
-                                enc_talents = "、".join(t["name"] for t in (enc_game.talents or []))
-                                enc_title = enc_game.ending_title_name or ""
-                                enc_nickname = enc_game.nickname or ""
-                                enc_summary = (enc_game.ending_summary or "")[:150]
-                                enc_name = enc_nickname or enc_title or "神秘人"
+                        if next_age > enc_die_at_player_age:
+                            encounter = None
+                        else:
+                            if "met_encounters" not in current_state:
+                                current_state["met_encounters"] = {}
+                            current_state["met_encounters"][encounter["gameId"]] = {
+                                "first_meet_age": next_age,
+                                "lifespan": enc_lifespan,
+                                "appear_age": enc_appear_age,
+                            }
+                            game.life_state = current_state
 
-                                encounter = {
-                                    "gender": enc_gender, "age": enc_lifespan, "attrs": enc_game.attrs,
-                                    "talents": enc_talents, "titleName": enc_title,
-                                    "nickname": enc_nickname, "summary": enc_summary, "gameId": enc_id,
-                                }
-                                enc_current_age = next_age + age_diff
+                            encounter_prompt = ENCOUNTER_PROMPT_TEMPLATE.format(
+                                location="街上",
+                                player_a_profile=f"姓名：{enc_name}，{enc_gender}性，{enc_appear_age}岁，天赋：{enc_talents}，称号：{enc_title}，简介：{enc_summary[:100]}",
+                            )
 
-                                encounter_prompt = ENCOUNTER_PROMPT_TEMPLATE.format(
-                                    location="路上",
-                                    player_a_profile=f"姓名：{enc_name}，{enc_gender}性，{enc_current_age}岁，天赋：{enc_talents}，称号：{enc_title}",
-                                )
-                    else:
-                        encounter = get_random_encounter(db, game.world, game.game_id)
-                        if encounter:
-                            enc_lifespan = encounter["age"]
-                            if enc_lifespan <= next_age:
-                                encounter = None
-                            else:
-                                enc_gender = encounter["gender"]
-                                enc_talents = encounter["talents"]
-                                enc_title = encounter["titleName"]
-                                enc_nickname = encounter.get("nickname", "")
-                                enc_summary = encounter["summary"]
-                                enc_name = enc_nickname or enc_title or "神秘人"
+        recent_timeline = "；".join(f"{t['age']}岁:{t['event']}" for t in (game.timeline or [])[-12:])
+        attrs_str = json.dumps(new_attrs, ensure_ascii=False)
+        xianxia_hint = "适当推进修炼境界。" if game.world == "xianxia" else ""
 
-                                enc_appear_age = max(1, enc_lifespan // 2 + random.randint(-3, 3))
-                                age_diff = enc_appear_age - next_age
-                                enc_die_at_player_age = enc_lifespan - age_diff
+        weights = game.category_weights or {}
+        pref_hint = ""
+        if weights:
+            top = sorted(weights.items(), key=lambda x: x[1], reverse=True)[:3]
+            pref_hint = f"\n玩家偏好：{'、'.join(f'{k}({v}次)' for k, v in top)}。优先生成相关事件。"
 
-                                if next_age > enc_die_at_player_age:
-                                    encounter = None
-                                else:
-                                    if "met_encounters" not in current_state:
-                                        current_state["met_encounters"] = {}
-                                    current_state["met_encounters"][encounter["gameId"]] = {
-                                        "first_meet_age": next_age,
-                                        "lifespan": enc_lifespan,
-                                        "appear_age": enc_appear_age,
-                                    }
-                                    game.life_state = current_state
+        talent_tags = set()
+        for t in (game.talents or []):
+            effect = t.get("effect", {})
+            for tag in effect.get("tags_add", []):
+                talent_tags.add(tag)
+        talent_hint = f"\n玩家持有标签：{', '.join(talent_tags)}" if talent_tags else ""
 
-                                    encounter_prompt = ENCOUNTER_PROMPT_TEMPLATE.format(
-                                        location="街上",
-                                        player_a_profile=f"姓名：{enc_name}，{enc_gender}性，{enc_appear_age}岁，天赋：{enc_talents}，称号：{enc_title}，简介：{enc_summary[:100]}",
-                                    )
+        user_prompt = STORY_PROMPT_TEMPLATE.format(
+            player_stats_json=attrs_str,
+            current_event_title=current_event['title'],
+            player_choice_text=choice_text,
+            age=next_age,
+            world_name=world_name,
+            json_template=JSON_TEMPLATE,
+            fortune_hint=fortune_hint,
+            era_hint=era_hint,
+        )
 
-                recent_timeline = "；".join(f"{t['age']}岁:{t['event']}" for t in (game.timeline or [])[-12:])
-                attrs_str = json.dumps(new_attrs, ensure_ascii=False)
-                xianxia_hint = "适当推进修炼境界。" if game.world == "xianxia" else ""
+        full_prompt = f"【{world_name}】{world_hint}\n你，{game.gender}性，{next_age}岁，属性{attrs_str}，天赋：{talents_str}\n最近履历：{recent_timeline}\n上事件：{current_event['title']}\n你的选择：{choice_text}{pref_hint}{talent_hint}\n\n{fortune_hint}\n{era_hint}\n\n【分两步完成】\n第一步：根据你的选择，叙写一段60-80字的剧情，描述选择后发生的事情和你的感受，结果输出在 story 和 log 字段中。\n第二步：生成一个新的独立事件（标题+描述30字内+3选项每项5字内），这是接下来发生在你身上的事。\n计算属性变化(至少1项,-2到+2)。{xianxia_hint}\n年龄超75或health<=0可触发死亡。\n【重要】health属性不要每年都变！仅在重大疾病、受伤、年老时才减少health，平时保持不变。每年都扣health是不合理的。\n{AGE_CONSTRAINTS}\n{encounter_prompt}\n\nJSON：{JSON_TEMPLATE}"
 
-                weights = game.category_weights or {}
-                pref_hint = ""
-                if weights:
-                    top = sorted(weights.items(), key=lambda x: x[1], reverse=True)[:3]
-                    pref_hint = f"\n玩家偏好：{'、'.join(f'{k}({v}次)' for k, v in top)}。优先生成相关事件。"
+        ai_result = await call_ai(SYSTEM_PROMPT, full_prompt)
+        ai_attr_change = ai_result.get("attrChange", {})
+        world_attrs = WORLD_ATTRS.get(game.world, {})
+        ai_attr_change = {k: v for k, v in ai_attr_change.items() if k in world_attrs or k == "money"}
 
-                talent_tags = set()
-                for t in (game.talents or []):
-                    effect = t.get("effect", {})
-                    for tag in effect.get("tags_add", []):
-                        talent_tags.add(tag)
-                talent_hint = f"\n玩家持有标签：{', '.join(talent_tags)}" if talent_tags else ""
+        t_bonus = apply_talent_bonus(decayed_talents, ai_attr_change)
+        merged_attr_change = dict(ai_attr_change)
+        for k, v in t_bonus.items():
+            merged_attr_change[k] = merged_attr_change.get(k, 0) + v
+        for k, v in ai_attr_change.items():
+            if k in new_attrs:
+                _apply_attr(new_attrs, k, v)
+                attr_change[k] = v
+        for k, v in t_bonus.items():
+            if k in new_attrs:
+                _apply_attr(new_attrs, k, v)
+                attr_change[k] = attr_change.get(k, 0) + v
 
-                user_prompt = STORY_PROMPT_TEMPLATE.format(
-                    player_stats_json=attrs_str,
-                    current_event_title=current_event['title'],
-                    player_choice_text=choice_text,
-                    age=next_age,
-                    world_name=world_name,
-                    json_template=JSON_TEMPLATE,
-                    fortune_hint=fortune_hint,
-                    era_hint=era_hint,
-                )
-
-                full_prompt = f"【{world_name}】{world_hint}\n你，{game.gender}性，{next_age}岁，属性{attrs_str}，天赋：{talents_str}\n最近履历：{recent_timeline}\n上事件：{current_event['title']}\n你的选择：{choice_text}{pref_hint}{talent_hint}\n\n{fortune_hint}\n{era_hint}\n\n描述选择结果(20字内)，计算属性变化(至少1项,-2到+2)，生成{next_age}岁事件(标题+描述30字内)+3选项(每项5字内)。{xianxia_hint}\n年龄超75或health<=0可触发死亡。\n{AGE_CONSTRAINTS}\n{encounter_prompt}\n\nJSON：{JSON_TEMPLATE}"
-
-                ai_result = await call_ai(SYSTEM_PROMPT, full_prompt)
-                ai_attr_change = ai_result.get("attrChange", {})
-                world_attrs = WORLD_ATTRS.get(game.world, {})
-                ai_attr_change = {k: v for k, v in ai_attr_change.items() if k in world_attrs or k == "money"}
-
-                t_bonus = apply_talent_bonus(decayed_talents, ai_attr_change)
-                merged_attr_change = dict(ai_attr_change)
-                for k, v in t_bonus.items():
-                    merged_attr_change[k] = merged_attr_change.get(k, 0) + v
-                for k, v in ai_attr_change.items():
-                    if k in new_attrs:
-                        _apply_attr(new_attrs, k, v)
-                        attr_change[k] = v
-                for k, v in t_bonus.items():
-                    if k in new_attrs:
-                        _apply_attr(new_attrs, k, v)
-                        attr_change[k] = attr_change.get(k, 0) + v
-
-                state_change = ai_result.get("stateChange", {})
-                if state_change:
-                    current_state = dict(game.life_state or {})
-                    player_tags = list(current_state.get("player_tags", []))
-                    if isinstance(state_change, dict):
-                        to_add = state_change.get("add", [])
-                        to_remove = state_change.get("remove", [])
-                        for s in to_add:
-                            current_state[s] = True
-                            if s not in player_tags:
-                                player_tags.append(s)
-                        for s in to_remove:
-                            current_state.pop(s, None)
-                            if s in player_tags:
-                                player_tags.remove(s)
-                    else:
-                        current_state.update(state_change)
-                    current_state["player_tags"] = player_tags
-                    game.life_state = current_state
-
-                event_tags = current_event.get("tags", [])
-                if event_tags:
-                    weights = dict(game.category_weights or {})
-                    for tag in event_tags:
-                        weights[tag] = weights.get(tag, 0) + 1
-                    game.category_weights = weights
-
-                new_tags = ai_result.get("tags", [])
-                if new_tags:
-                    current_state = dict(game.life_state or {})
-                    player_tags = list(current_state.get("player_tags", []))
-                    for nt in new_tags:
-                        if nt not in player_tags:
-                            player_tags.append(nt)
-                    current_state["player_tags"] = player_tags
-                    game.life_state = current_state
-
-                process_ai_result_side_effects(game.game_id, next_age, ai_result, current_event['title'], game)
-
-                choice_entry = {"age": game.age, "event": f"{current_event['title']} → {ai_result.get('log', '')}", "attrChange": attr_change}
-                insert_idx = len(timeline)
-                for i in range(len(timeline) - 1, -1, -1):
-                    if timeline[i].get("age") == next_age:
-                        insert_idx = i
-                timeline.insert(insert_idx, choice_entry)
-
-                if ai_result.get("isDead") or new_attrs.get("health", 1) <= 0:
-                    timeline.append({"age": next_age, "event": "你的生命走到了尽头..."})
-                    death_cause = ai_result.get("death_cause", "意外")
-                    record_death_cause(death_cause)
-                    record_age_at_death(next_age)
-                    record_world_played(game.world)
-                    save_legacy(game.game_id, {
-                        "age": next_age, "attrs": new_attrs,
-                        "ending_title_name": game.ending_title_name or "",
-                        "death_cause": death_cause,
-                        "karma": get_karma(game.game_id),
-                        "talents": game.talents or [],
-                        "nickname": game.nickname or "",
-                        "score": 0,
-                    })
-                    deathbed = generate_deathbed_review(game.game_id)
-                    timeline.append({"age": next_age, "event": deathbed[:200]})
-
-                    game.is_finished = 1
-                    game.current_event = None
-                    game.ending_title = "人生落幕"
-                    game.phase = "dead"
-                    game.age = next_age
-                else:
-                    game.current_event = ensure_min_choices(ai_result.get("nextEvent"))
-                    if game.current_event:
-                        game.current_event["age"] = next_age
-                    game.age = next_age
-
-                game.attrs = new_attrs
-                game.timeline = timeline
-                game.updated_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                db.commit()
-
-                result = {
-                    "gameId": game.game_id, "age": game.age, "phase": game.phase,
-                    "log": ai_result.get("log", ""), "attrs": game.attrs,
-                    "attrChange": attr_change, "timeline": game.timeline,
-                    "nextEvent": None if game.is_finished else game.current_event,
-                    "isFinished": bool(game.is_finished),
-                    "shouldDrawTalent": None if game.is_finished else get_should_draw(game.mid_game_draws, prev_age, game.age),
-                    "fortune": fortune_data,
-                    "comments": ai_result.get("_comments", []),
-                }
-                if encounter:
-                    enc_current_age = None
-                    if "met_encounters" in (game.life_state or {}):
-                        enc_info = game.life_state["met_encounters"].get(encounter.get("gameId"))
-                        if enc_info:
-                            age_diff = enc_info["appear_age"] - enc_info["first_meet_age"]
-                            enc_current_age = next_age + age_diff
-
-                    result["encounter"] = {
-                        "titleName": encounter["titleName"],
-                        "nickname": encounter.get("nickname", ""),
-                        "gender": encounter["gender"],
-                        "talents": encounter["talents"],
-                        "summary": _third_person(encounter["summary"], encounter["gender"]),
-                        "currentAge": enc_current_age,
-                    }
-                return result
+        state_change = ai_result.get("stateChange", {})
+        if state_change:
+            current_state = dict(game.life_state or {})
+            player_tags = list(current_state.get("player_tags", []))
+            if isinstance(state_change, dict):
+                to_add = state_change.get("add", [])
+                to_remove = state_change.get("remove", [])
+                for s in to_add:
+                    current_state[s] = True
+                    if s not in player_tags:
+                        player_tags.append(s)
+                for s in to_remove:
+                    current_state.pop(s, None)
+                    if s in player_tags:
+                        player_tags.remove(s)
             else:
-                choice_entry = {"age": game.age, "event": f"{current_event['title']} → {result_log}", "attrChange": attr_change}
-                insert_idx = len(timeline)
-                for i in range(len(timeline) - 1, -1, -1):
-                    if timeline[i].get("age") == next_age:
-                        insert_idx = i
-                timeline.insert(insert_idx, choice_entry)
+                current_state.update(state_change)
+            current_state["player_tags"] = player_tags
+            game.life_state = current_state
 
-                game.attrs = new_attrs
-                game.timeline = timeline
-                game.age = next_age
-                game.updated_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                db.commit()
+        event_tags = current_event.get("tags", [])
+        if event_tags:
+            weights = dict(game.category_weights or {})
+            for tag in event_tags:
+                weights[tag] = weights.get(tag, 0) + 1
+            game.category_weights = weights
 
-                current_event = {"title": f"{next_age}岁", "description": "时光飞逝...", "choices": []}
-                result_log = "平淡的岁月悄然流逝..."
-                continue
+        new_tags = ai_result.get("tags", [])
+        if new_tags:
+            current_state = dict(game.life_state or {})
+            player_tags = list(current_state.get("player_tags", []))
+            for nt in new_tags:
+                if nt not in player_tags:
+                    player_tags.append(nt)
+            current_state["player_tags"] = player_tags
+            game.life_state = current_state
+
+        process_ai_result_side_effects(game.game_id, next_age, ai_result, current_event['title'], game)
+
+        ai_log = ai_result.get("story") or ai_result.get("log", "")
+        if ai_log:
+            timeline.append({"age": next_age, "event": ai_log, "attrChange": attr_change})
+        choice_entry = {"age": next_age, "event": f"你选择了「{choice_text}」"}
+        insert_idx = len(timeline)
+        for i in range(len(timeline) - 1, -1, -1):
+            if timeline[i].get("age") == next_age:
+                insert_idx = i
+        timeline.insert(insert_idx, choice_entry)
+
+        year_events = generate_year_events(decayed_talents, game.world, next_age, game.life_state, db=db)
+        for evt in year_events:
+            evt_attr = evt.get("attr", {})
+            for k, v in evt_attr.items():
+                if k in new_attrs:
+                    _apply_attr(new_attrs, k, v)
+            timeline.append({"age": next_age, "event": evt["text"], "attrChange": evt_attr})
+
+        if bad_luck_event:
+            timeline.append({"age": next_age, "event": f"倒霉透顶：{bad_luck_event}", "attrChange": {"money": -random.randint(50, 500)}})
+            _apply_attr(new_attrs, "money", -random.randint(50, 500))
+
+        if ai_result.get("isDead") or new_attrs.get("health", 1) <= 0:
+            timeline.append({"age": next_age, "event": "你的生命走到了尽头..."})
+            death_cause = ai_result.get("death_cause", "意外")
+            record_death_cause(death_cause)
+            record_age_at_death(next_age)
+            record_world_played(game.world)
+            save_legacy(game.game_id, {
+                "age": next_age, "attrs": new_attrs,
+                "ending_title_name": game.ending_title_name or "",
+                "death_cause": death_cause,
+                "karma": get_karma(game.game_id),
+                "talents": game.talents or [],
+                "nickname": game.nickname or "",
+                "score": 0,
+            })
+            deathbed = generate_deathbed_review(game.game_id)
+            timeline.append({"age": next_age, "event": deathbed[:200]})
+
+            game.is_finished = 1
+            game.current_event = None
+            game.ending_title = "人生落幕"
+            game.phase = "dead"
+            game.age = next_age
+        else:
+            game.current_event = ensure_min_choices(ai_result.get("nextEvent"))
+            if not game.current_event:
+                game.current_event = {"age": next_age, "title": f"{next_age}岁", "description": "时光飞逝，新的一天开始了。", "choices": DEFAULT_CHOICES}
+            if game.current_event:
+                game.current_event["age"] = next_age
+            game.age = next_age
+            game.phase = "playing"
 
         game.attrs = new_attrs
         game.timeline = timeline
         game.updated_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         db.commit()
-        return {
+
+        result = {
             "gameId": game.game_id, "age": game.age, "phase": game.phase,
-            "log": "平淡的岁月悄然流逝...", "attrs": game.attrs,
+            "log": ai_result.get("log", ""), "attrs": game.attrs,
             "attrChange": attr_change, "timeline": game.timeline,
-            "nextEvent": game.current_event, "isFinished": False,
-            "shouldDrawTalent": get_should_draw(game.mid_game_draws, prev_age, game.age),
+            "nextEvent": None if game.is_finished else game.current_event,
+            "isFinished": bool(game.is_finished),
+            "shouldDrawTalent": None if game.is_finished else get_should_draw(game.mid_game_draws, prev_age, game.age),
+            "fortune": fortune_data,
+            "comments": ai_result.get("_comments", []),
         }
+        if encounter:
+            enc_current_age = None
+            if "met_encounters" in (game.life_state or {}):
+                enc_info = game.life_state["met_encounters"].get(encounter.get("gameId"))
+                if enc_info:
+                    age_diff = enc_info["appear_age"] - enc_info["first_meet_age"]
+                    enc_current_age = next_age + age_diff
+
+            result["encounter"] = {
+                "titleName": encounter["titleName"],
+                "nickname": encounter.get("nickname", ""),
+                "gender": encounter["gender"],
+                "talents": encounter["talents"],
+                "summary": _third_person(encounter["summary"], encounter["gender"]),
+                "currentAge": enc_current_age,
+            }
+        return result
 
     if not is_stream:
         try:
@@ -896,11 +847,12 @@ async def choose_endpoint(req: Request, db: Session = Depends(get_db)):
 @router.post("/finish")
 async def finish_endpoint(req: Request, db: Session = Depends(get_db)):
     from ai_prompts import FINISH_PROMPT_TEMPLATE
+    from models.game import GameRecord
 
     body = await req.json()
     game_id = body.get("gameId")
 
-    game = db.query(LifeGame).filter(LifeGame.game_id == game_id).first()
+    game = db.query(Game).filter(Game.game_id == game_id).first()
     if not game:
         return make_resp(404, msg="游戏不存在")
     if not game.is_finished:
@@ -937,9 +889,20 @@ async def finish_endpoint(req: Request, db: Session = Depends(get_db)):
         db.commit()
 
         death_cause = ai_result.get("death_cause", "自然老死")
-        record_death_cause(death_cause)
-        record_age_at_death(game.age)
-        record_world_played(game.world)
+
+        existing_record = db.query(GameRecord).filter(GameRecord.game_id == game.game_id).first()
+        if not existing_record:
+            important_events = [t for t in (game.timeline or []) if t.get("event") and not any(p in t.get("event", "") for p in ["平淡", "时光飞逝", "生活费"])]
+            db.add(GameRecord(
+                game_id=game.game_id, world=game.world, nickname=game.nickname or "",
+                gender=game.gender, final_attrs=game.attrs, talents=game.talents,
+                death_age=game.age, death_cause=death_cause,
+                score=game.score or 0, ending_title=game.ending_title,
+                ending_title_name=game.ending_title_name or "",
+                ending_summary=game.ending_summary, personality_analysis=game.personality_analysis,
+                timeline_summary=important_events[-30:],
+            ))
+            db.commit()
 
         save_legacy(game.game_id, {
             "age": game.age, "attrs": game.attrs,
@@ -984,7 +947,7 @@ async def restart_endpoint(req: Request, db: Session = Depends(get_db)):
     body = await req.json()
     game_id = body.get("gameId")
 
-    game = db.query(LifeGame).filter(LifeGame.game_id == game_id).first()
+    game = db.query(Game).filter(Game.game_id == game_id).first()
     if not game:
         return make_resp(404, msg="游戏不存在")
 
@@ -1039,7 +1002,7 @@ async def restart_endpoint(req: Request, db: Session = Depends(get_db)):
 async def get_history_endpoint(req: Request, db: Session = Depends(get_db)):
     page = int(req.query_params.get("page", "1"))
     page_size = int(req.query_params.get("pageSize", "20"))
-    query = db.query(LifeGame).order_by(LifeGame.created_at.desc())
+    query = db.query(Game).order_by(Game.created_at.desc())
     total = query.count()
     rows = query.offset((page - 1) * page_size).limit(page_size).all()
     return make_resp(data={
@@ -1055,11 +1018,11 @@ async def get_history_endpoint(req: Request, db: Session = Depends(get_db)):
 
 @router.get("/history/{game_id}")
 async def get_history_detail_endpoint(game_id: str, db: Session = Depends(get_db)):
-    game = db.query(LifeGame).filter(LifeGame.game_id == game_id).first()
+    game = db.query(Game).filter(Game.game_id == game_id).first()
     if not game:
         return make_resp(404, msg="记录不存在")
     return make_resp(data={
-        "gameId": game.game_id, "world": game.world, "name": game.name,
+        "gameId": game.game_id, "world": game.world,
         "gender": game.gender, "attrs": game.attrs, "talents": game.talents,
         "bazi": game.bazi, "age": game.age, "phase": game.phase,
         "isFinished": bool(game.is_finished), "timeline": game.timeline,
@@ -1072,7 +1035,7 @@ async def get_history_detail_endpoint(game_id: str, db: Session = Depends(get_db
 
 @router.delete("/history/{game_id}")
 async def delete_history_endpoint(game_id: str, db: Session = Depends(get_db)):
-    game = db.query(LifeGame).filter(LifeGame.game_id == game_id).first()
+    game = db.query(Game).filter(Game.game_id == game_id).first()
     if not game:
         return make_resp(404, msg="记录不存在")
     db.delete(game)
@@ -1100,16 +1063,16 @@ async def leaderboard_endpoint(req: Request, db: Session = Depends(get_db)):
     sort_by = req.query_params.get("sort", "score")
     limit = min(int(req.query_params.get("limit", "50")), 100)
 
-    query = db.query(LifeGame).filter(LifeGame.is_finished == 1)
+    query = db.query(Game).filter(Game.is_finished == 1)
     if world in ("modern", "xianxia", "bazi"):
-        query = query.filter(LifeGame.world == world)
+        query = query.filter(Game.world == world)
 
     sort_map = {
-        "score": LifeGame.score.desc(),
-        "age": LifeGame.age.desc(),
+        "score": Game.score.desc(),
+        "age": Game.age.desc(),
     }
-    order = sort_map.get(sort_by, LifeGame.score.desc())
-    rows = query.order_by(order, LifeGame.created_at.desc()).limit(limit).all()
+    order = sort_map.get(sort_by, Game.score.desc())
+    rows = query.order_by(order, Game.created_at.desc()).limit(limit).all()
 
     return make_resp(data={
         "list": [{
@@ -1129,11 +1092,11 @@ async def random_character_endpoint(req: Request, db: Session = Depends(get_db))
     world = req.query_params.get("world", "")
     exclude_id = req.query_params.get("excludeId", "")
 
-    query = db.query(LifeGame).filter(LifeGame.is_finished == 1, LifeGame.score > 0)
+    query = db.query(Game).filter(Game.is_finished == 1, Game.score > 0)
     if world in ("modern", "xianxia", "bazi"):
-        query = query.filter(LifeGame.world == world)
+        query = query.filter(Game.world == world)
     if exclude_id:
-        query = query.filter(LifeGame.game_id != exclude_id)
+        query = query.filter(Game.game_id != exclude_id)
 
     count = query.count()
     if count == 0:

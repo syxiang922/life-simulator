@@ -3,7 +3,7 @@ import json
 SYSTEM_PROMPT = """你是一个文字冒险游戏的叙事引擎。你必须严格遵守以下规则：
 
 ## 核心规则
-1. 所有输出必须是严格的JSON格式，不要包含任何额外文字。
+1. 所有输出必须是严格的JSON格式，不要包含任何额外符号。
 2. 剧情必须符合逻辑和当前世界设定。
 3. 属性变化必须合理：高风险高回报，保守选项小幅增长。
 4. 严禁出现"既不加钱也不扣钱，属性还全加"的完美选项（除非rarity为epic/SS）。
@@ -25,6 +25,7 @@ SYSTEM_PROMPT = """你是一个文字冒险游戏的叙事引擎。你必须严�
 - 冒险/违法选项：money大幅波动（±5000以上），且health或social必须有负面惩罚。
 - 保守/学习选项：属性稳定小幅增长（+1或+2）。
 - 死亡事件：choices为空数组[]，attr_changes全为0。
+- health属性不得每年都变化！仅在重大疾病、严重受伤、事故、年老体衰时才减少，大约每15-20年才应出现一次health下降。平时health保持不变或小幅恢复。
 
 ## 隐藏标签机制
 - 在tags中根据玩家选择埋下伏笔，用于触发后续特殊事件。
@@ -40,7 +41,8 @@ SYSTEM_PROMPT = """你是一个文字冒险游戏的叙事引擎。你必须严�
 - 输出中包含 "relation_change": {"npc_id": "xxx", "delta": 10, "event": "互动描述"}。
 
 ## 年度日记
-- 在输出的log中，用第一人称带有情感色彩描述（如"我开心地..."、"我后悔..."）。
+- 在输出的log中，用第二人称描述（如"你开心地..."、"你后悔..."），不要用"我"。
+- 在description中也用第二人称"你"描述事件。
 
 ## 运势影响
 - 如果提示中标注为"水逆年"，必须生成带有挫折、倒霉标签的事件。
@@ -52,7 +54,6 @@ STORY_PROMPT_TEMPLATE = """当前玩家状态：{player_stats_json}
 当前年龄：{age}岁
 世界类型：{world_name}
 {fortune_hint}
-{era_hint}
 任务：
 1. 根据玩家的选择，续写一段100字左右的剧情，包含感官描写。
 2. 剧情必须符合逻辑，不要出现超自然现象（除非是修仙模式）。
@@ -87,9 +88,11 @@ JSON输出：
   "relation_change": {{"delta": 10, "event": "互动描述"}}
 }}"""
 
-INIT_STORY_PROMPT_TEMPLATE = """【{world_name}】你，{gender}性，属性{attrs_json}，天赋：{talents_str}{bazi_info}
-{era_hint}
-生成出生背景（80字内）：仅描述出生时的家庭环境和父母情况，禁止写入出生后的事件。天赋影响仅体现在出生时的先天特征（如体弱、外貌等），不得包含成长后的表现。
+INIT_STORY_PROMPT_TEMPLATE = """【{world_name}】你，{gender}性，属性{attrs_json}{bazi_info}
+生成出生背景（80字内）：仅描述出生时的家庭环境和先天特征，禁止写入出生后的事件。
+【重要】属性值范围0-5，必须严格按属性值描写：1=很差，2=较差，3=普通，4=较好，5=极好。
+例如：health=5必须写"健壮"、appearance=5必须写"漂亮/帅气"、health=1写"体弱多病"、appearance=1写"相貌不佳"。
+绝不能出现属性值高却写负面特征的矛盾。家庭环境由wealth决定：wealth=5富裕、4小康、3普通、2拮据、1贫困。
 
 JSON：{{"background": "背景描述"}}"""
 
@@ -125,7 +128,6 @@ JSON：{{"comments": ["评论1", "评论2", "评论3"]}}"""
 FIRST_EVENT_PROMPT_TEMPLATE = """【{world_name}】{world_hint}
 你，{gender}性，0岁，属性{attrs_json}，天赋：{talents_str}
 背景：{background}
-{era_hint}
 生成{first_age}岁第一个关键事件（标题+描述+3选项）。玩家就是{first_age}岁的孩子，事件必须从"你"的视角描述发生在你身上的事，选项是"你"的反应或被动事件。绝不能用父母视角。
 {age_constraints}
 

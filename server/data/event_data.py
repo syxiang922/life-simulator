@@ -1,3 +1,17 @@
+"""
+事件数据模块
+
+定义人生模拟器中所有世界线的事件数据，包括：
+- 现代世界（MODERN_EVENTS）：现代都市生活事件
+- 仙侠世界（XIANXIA_EVENTS）：修仙世界事件
+- 八字命理世界（BAZI_EVENTS）：命理主题事件
+
+每个事件包含标题、内容、标签、选项、属性变化、金钱变化、状态变化等字段，
+根据玩家的年龄、状态等条件触发。
+"""
+
+# 现代世界事件列表
+# 包含现代生活中从幼儿园到退休的各类人生事件，以及现代世界的死亡结局
 MODERN_EVENTS = [
     {
         "id": "evt_mod_001", "title": "幼儿园的第一天", "content": "你被妈妈送到幼儿园，看着她离开的背影，眼泪在眼眶里打转。周围的小朋友有的在哭，有的在笑，老师温柔地蹲下来跟你说话。",
@@ -234,6 +248,58 @@ MODERN_EVENTS = [
         "requires": ["age:25-38", "married"], "excludes": ["has_child"], "rarity": "common",
     },
     {
+        "id": "evt_mod_019", "title": "孩子上学", "content": "孩子到了上学的年纪，你牵着他的小手走进校门。他回头看你，眼里满是不舍。你挥挥手，心里既欣慰又有些失落。",
+        "tags": ["age:30-45", "loc:school", "category:family"], "type": "choice",
+        "choices": [
+            {"id": "a", "text": "重点培养", "next_stage": "focus_education"},
+            {"id": "b", "text": "快乐成长", "next_stage": "happy_growth"},
+            {"id": "c", "text": "顺其自然", "next_stage": "natural"}
+        ],
+        "attr_changes": [{"intelligence": 1, "wealth": -1}, {"social": 1}, {"intelligence": 1}],
+        "money_changes": [-10000, 0, 0],
+        "state_changes": [{}, {}, {}],
+        "requires": ["age:30-45", "has_child"], "excludes": [], "rarity": "common",
+    },
+    {
+        "id": "evt_mod_020", "title": "孩子叛逆期", "content": "孩子进入青春期后，开始跟你顶嘴，摔门，甚至夜不归宿。你坐在客厅里，看着紧闭的房门，不知道该如何是好。",
+        "tags": ["age:40-55", "loc:home", "category:family"], "type": "choice",
+        "choices": [
+            {"id": "a", "text": "严厉管教", "next_stage": "strict"},
+            {"id": "b", "text": "耐心沟通", "next_stage": "communicate"},
+            {"id": "c", "text": "放任自流", "next_stage": "let_go"}
+        ],
+        "attr_changes": [{"social": -1, "health": -1}, {"social": 1}, {"social": -1}],
+        "money_changes": [0, 0, 0],
+        "state_changes": [{}, {}, {}],
+        "requires": ["age:40-55", "has_child"], "excludes": [], "rarity": "common",
+    },
+    {
+        "id": "evt_mod_021", "title": "孩子结婚", "content": "孩子终于要结婚了。婚礼上，你看着他幸福的笑容，想起了自己年轻时的样子。岁月如梭，转眼间你也成了别人的父母。",
+        "tags": ["age:50-70", "loc:wedding", "category:family"], "type": "choice",
+        "choices": [
+            {"id": "a", "text": "大力支持", "next_stage": "support"},
+            {"id": "b", "text": "量力而行", "next_stage": "moderate"},
+            {"id": "c", "text": "简单操办", "next_stage": "simple"}
+        ],
+        "attr_changes": [{"social": 2}, {"wealth": -1, "social": 1}, {"wealth": 1}],
+        "money_changes": [-50000, -20000, -5000],
+        "state_changes": [{"add": ["child_married"], "remove": []}, {"add": ["child_married"], "remove": []}, {"add": ["child_married"], "remove": []}],
+        "requires": ["age:50-70", "has_child"], "excludes": ["child_married"], "rarity": "common",
+    },
+    {
+        "id": "evt_mod_022", "title": "含饴弄孙", "content": "孙子孙女围着你转，叫着爷爷奶奶。你抱着他们，心里满是幸福。这一生，值了。",
+        "tags": ["age:60-80", "loc:home", "category:family"], "type": "choice",
+        "choices": [
+            {"id": "a", "text": "帮忙带娃", "next_stage": "help_babysit"},
+            {"id": "b", "text": "享受天伦", "next_stage": "enjoy_family"},
+            {"id": "c", "text": "保持距离", "next_stage": "keep_distance"}
+        ],
+        "attr_changes": [{"health": -1, "social": 2}, {"social": 2}, {"social": 1}],
+        "money_changes": [0, 0, 0],
+        "state_changes": [{}, {}, {}],
+        "requires": ["age:60-80", "child_married"], "excludes": [], "rarity": "common",
+    },
+    {
         "id": "evt_mod_death_001", "title": "平静离世", "content": "你躺在病床上，子女们围绕在身边。窗外的阳光洒进来，温暖而安详。你微笑着闭上了眼睛，脑海中闪过这一生最美好的画面。",
         "tags": ["age:70+", "category:death"], "type": "ending",
         "choices": [],
@@ -249,7 +315,7 @@ MODERN_EVENTS = [
         "attr_changes": [],
         "money_changes": [],
         "state_changes": [],
-        "requires": [], "excludes": [], "rarity": "epic",
+        "requires": ["age:20-60"], "excludes": [], "rarity": "epic",
     },
     {
         "id": "evt_mod_death_003", "title": "积劳成疾", "content": "多年的过度劳累终于让身体撑不住了。在ICU里，你回想起那些加班到深夜的日子，不禁苦笑。如果能重来，你会不会选择不同的活法？",
@@ -280,6 +346,8 @@ MODERN_EVENTS = [
     },
 ]
 
+# 仙侠世界事件列表
+# 包含修仙世界中的拜师、试炼、突破、天劫等事件，以及修仙世界的死亡结局
 XIANXIA_EVENTS = [
     {
         "id": "evt_xxx_001", "title": "拜入宗门", "content": "一位云游的宗门长老路过你所在的村庄，感受到了你体内的灵气波动。他停下脚步，仔细端详了你一番，眼中闪过一丝惊讶。",
@@ -406,6 +474,8 @@ XIANXIA_EVENTS = [
     },
 ]
 
+# 八字命理世界事件列表
+# 包含命理主题的运势事件，如贵人出现、流年不利等，以及命理世界的死亡结局
 BAZI_EVENTS = [
     {
         "id": "evt_bzi_001", "title": "命理初现", "content": "一位路过的算命先生盯着你看了许久，拉住你母亲说：\"这孩子命格不凡，日后必成大器。\"母亲将信将疑，但心里很高兴。",
@@ -466,6 +536,7 @@ BAZI_EVENTS = [
     },
 ]
 
+# 所有世界线事件的总字典，按世界类型索引
 ALL_EVENTS = {
     "modern": MODERN_EVENTS,
     "xianxia": XIANXIA_EVENTS,
@@ -474,6 +545,7 @@ ALL_EVENTS = {
 
 
 def _enrich_events():
+    """为所有事件补充 era 字段：死亡类事件设为 'any'（不限时代），其余默认为 'era:2020s'"""
     for world, events in ALL_EVENTS.items():
         for event in events:
             event.setdefault("era", "era:2020s")

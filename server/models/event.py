@@ -1,59 +1,53 @@
-from sqlalchemy import Column, Integer, String, Text, JSON, SmallInteger, Float, Boolean
-from database import Base
+"""
+事件相关数据访问层
+
+提供事件、天赋的数据查询功能
+"""
+
+from sqlalchemy.orm import Session
+from models.game import Event, Talent
 
 
-class Event(Base):
-    __tablename__ = "events"
-
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    world = Column(String(20), nullable=False, index=True)
-    age_min = Column(Integer, nullable=False, index=True)
-    age_max = Column(Integer, nullable=False, index=True)
-    category = Column(String(50), nullable=False, index=True)
-    mainline = Column(String(50), nullable=True, index=True)
-    title = Column(String(100), nullable=False)
-    description = Column(Text, nullable=False)
-    choices = Column(JSON, nullable=False)
-    attr_changes = Column(JSON, nullable=True)
-    money_changes = Column(JSON, nullable=True)
-    tags = Column(JSON, nullable=True)
-    rarity = Column(String(20), default="common")
-    is_active = Column(SmallInteger, default=1)
-    requires = Column(JSON, nullable=True)
-    excludes = Column(JSON, nullable=True)
-    state_changes = Column(JSON, nullable=True)
-    era = Column(String(30), default="era:2020s")
-    trigger_weight = Column(Integer, default=100)
+def get_all_events(db: Session, world: str):
+    """获取指定世界的所有启用事件"""
+    return db.query(Event).filter(
+        Event.world == world,
+        Event.is_active == 1
+    ).all()
 
 
-class Mainline(Base):
-    __tablename__ = "mainlines"
-
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    world = Column(String(20), nullable=False, index=True)
-    name = Column(String(50), nullable=False)
-    description = Column(Text, nullable=False)
-    icon = Column(String(10), nullable=True)
-    age_min = Column(Integer, nullable=False)
-    age_max = Column(Integer, nullable=False)
-    tags = Column(JSON, nullable=True)
-    is_active = Column(SmallInteger, default=1)
+def get_event_by_id(db: Session, event_id: str):
+    """根据事件ID获取事件"""
+    return db.query(Event).filter(Event.event_id == event_id).first()
 
 
-class Talent(Base):
-    __tablename__ = "talents"
+def get_events_by_age(db: Session, world: str, age: int):
+    """获取指定年龄范围内的事件"""
+    return db.query(Event).filter(
+        Event.world == world,
+        Event.age_min <= age,
+        Event.age_max >= age,
+        Event.is_active == 1
+    ).all()
 
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    talent_id = Column(String(50), unique=True, nullable=False)
-    world = Column(String(20), nullable=False, index=True)
-    age_group = Column(String(10), nullable=False, index=True)
-    polarity = Column(String(10), nullable=False, index=True)
-    name = Column(String(50), nullable=False)
-    grade = Column(String(5), nullable=False)
-    description = Column(Text, nullable=True)
-    effect = Column(JSON, nullable=True)
-    rarity = Column(Float, default=0.1)
-    decay_config = Column(JSON, nullable=True)
-    slot_weight = Column(Float, default=1.0)
-    is_premium = Column(Boolean, default=False)
-    is_active = Column(SmallInteger, default=1)
+
+def get_all_talents(db: Session, world: str):
+    """获取指定世界的所有启用天赋"""
+    return db.query(Talent).filter(
+        Talent.world == world,
+        Talent.is_active == 1
+    ).all()
+
+
+def get_talents_by_age_group(db: Session, world: str, age_group: str):
+    """获取指定年龄段的天赋"""
+    return db.query(Talent).filter(
+        Talent.world == world,
+        Talent.age_group == age_group,
+        Talent.is_active == 1
+    ).all()
+
+
+def get_talent_by_id(db: Session, talent_id: str):
+    """根据天赋ID获取天赋"""
+    return db.query(Talent).filter(Talent.talent_id == talent_id).first()

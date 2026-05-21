@@ -61,6 +61,11 @@ def _parse_attr_requirement(req):
 
 
 def _check_hard_conditions(event, ctx):
+    age_min = event.get("age_min", -1)
+    age_max = event.get("age_max", 999)
+    if age_min > ctx.age or age_max < ctx.age:
+        return False
+
     requires = event.get("requires", [])
     for req in requires:
         min_age, max_age = _parse_age_requirement(req)

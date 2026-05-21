@@ -1,12 +1,13 @@
 import json
 import logging
 from datetime import datetime
-from redis_client import r_incr, r_get, r_set
 
 logger = logging.getLogger(__name__)
 
 MAX_CIRCUIT_BREAKER_FAILURES = 3
-CIRCUIT_BREAKER_KEY = "circuit_breaker"
+
+# 内存存储熔断器状态
+_circuit_breaker = {}
 
 SAFE_EVENTS = [
     {
@@ -209,35 +210,32 @@ def validate_balance(event):
 
 
 def record_circuit_failure(service_name="ai"):
-    key = f"{CIRCUIT_BREAKER_KEY}:{service_name}"
-    try:
-        count = r_incr(key)
-        if count == 1:
-            from redis_client import r_expire
-            r_expire(key, 300)
-        return count
-    except Exception:
-        return 0
+    """记录熔断器失败次数"""
+    key = service_name
+    if key not in _circuit_breaker:
+        _circuit_breaker[key] = {"count": 0, "reset_time": datetime.now().timestamp() + 300}
+    _circuit_breaker[key]["count"] += 1
+    return _circuit_breaker[key]["count"]
 
 
 def reset_circuit_breaker(service_name="ai"):
-    key = f"{CIRCUIT_BREAKER_KEY}:{service_name}"
-    try:
-        from redis_client import r_delete
-        r_delete(key)
-    except Exception:
-        pass
+    """重置熔断器"""
+    key = service_name
+    if key in _circuit_breaker:
+        del _circuit_breaker[key]
 
 
 def is_circuit_open(service_name="ai"):
-    key = f"{CIRCUIT_BREAKER_KEY}:{service_name}"
-    try:
-        count = r_get(key)
-        if count is not None and int(count) >= MAX_CIRCUIT_BREAKER_FAILURES:
-            return True
-    except Exception:
-        pass
-    return False
+    """检查熔断器是否打开"""
+    key = service_name
+    if key not in _circuit_breaker:
+        return False
+    data = _circuit_breaker[key]
+    # 检查是否过期（5分钟）
+    if datetime.now().timestamp() > data.get("reset_time", 0):
+        del _circuit_breaker[key]
+        return False
+    return data.get("count", 0) >= MAX_CIRCUIT_BREAKER_FAILURES
 
 
 def get_safe_event():

@@ -5,11 +5,12 @@ from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 from database import get_db
 from models.event import Event, Talent
+from models.game import Game
 from cache import (
     update_event_in_redis, update_talent_in_redis,
-    r_hset, r_hgetall, r_hget, r_delete,
+    r_hset, r_hgetall, r_hget, r_delete, r_hdel,
 )
-from redis_client import r_hset as _r_hset, r_hget as _r_hget, r_hdel
+from config import settings
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -17,6 +18,81 @@ router = APIRouter(prefix="/api/admin", tags=["admin"])
 
 def make_resp(code=200, data=None, msg=""):
     return {"code": code, "data": data, "msg": msg}
+
+
+def _verify_token(req: Request):
+    auth = req.headers.get("Authorization", "")
+    token = auth.replace("Bearer ", "") if auth.startswith("Bearer ") else auth
+    if token != settings.JWT_SECRET:
+        return None
+    return True
+
+
+@router.get("/check")
+async def check_token(req: Request):
+    if not _verify_token(req):
+        return make_resp(401, msg="token无效")
+    return make_resp(data={"valid": True})
+
+
+# ============ Games ============
+
+@router.get("/games")
+async def list_games(req: Request, db: Session = Depends(get_db)):
+    world = req.query_params.get("world")
+    page = int(req.query_params.get("page", "1"))
+    page_size = int(req.query_params.get("pageSize", "20"))
+
+    q = db.query(Game)
+    if world:
+        q = q.filter(Game.world == world)
+
+    total = q.count()
+    rows = q.order_by(Game.updated_at.desc()).offset((page - 1) * page_size).limit(page_size).all()
+
+    return make_resp(data={
+        "list": [{
+            "id": r.id, "gameId": r.game_id, "world": r.world,
+            "nickname": r.nickname or "", "gender": r.gender,
+            "age": r.age, "phase": r.phase,
+            "is_finished": bool(r.is_finished),
+            "score": r.score, "talents": r.talents,
+            "attrs": r.attrs, "created_at": str(r.created_at) if r.created_at else "",
+            "updated_at": str(r.updated_at) if r.updated_at else "",
+        } for r in rows],
+        "total": total, "page": page, "pageSize": page_size,
+    })
+
+
+@router.get("/games/{game_id}")
+async def get_game(game_id: str, req: Request, db: Session = Depends(get_db)):
+    game = db.query(Game).filter(Game.game_id == game_id).first()
+    if not game:
+        return make_resp(404, msg="游戏不存在")
+    return make_resp(data={
+        "id": game.id, "gameId": game.game_id, "world": game.world,
+        "nickname": game.nickname or "", "gender": game.gender,
+        "age": game.age, "phase": game.phase,
+        "is_finished": bool(game.is_finished),
+        "score": game.score, "talents": game.talents,
+        "attrs": game.attrs, "bazi": game.bazi,
+        "background": game.background, "timeline": game.timeline,
+        "current_event": game.current_event, "life_state": game.life_state,
+        "ending_title": game.ending_title, "ending_title_name": game.ending_title_name,
+        "ending_summary": game.ending_summary, "personality_analysis": game.personality_analysis,
+        "updated_at": str(game.updated_at) if game.updated_at else "",
+    })
+
+
+@router.delete("/games/{game_id}")
+async def delete_game(game_id: str, db: Session = Depends(get_db)):
+    game = db.query(Game).filter(Game.game_id == game_id).first()
+    if not game:
+        return make_resp(404, msg="游戏不存在")
+    db.delete(game)
+    db.commit()
+    logger.info(f"Deleted game {game_id}")
+    return make_resp(msg="删除成功")
 
 
 # ============ Events ============
@@ -56,7 +132,7 @@ async def get_event(event_id: int, db: Session = Depends(get_db)):
         return make_resp(404, msg="事件不存在")
     return make_resp(data={
         "id": row.id, "world": row.world, "title": row.title,
-        "description": row.description, "choices": row.choices,
+        "description": row.content or row.description, "choices": row.choices,
         "attr_changes": row.attr_changes, "money_changes": row.money_changes,
         "state_changes": row.state_changes,
         "tags": row.tags, "rarity": row.rarity,
@@ -145,7 +221,7 @@ def _sync_event_to_redis(row):
     event_dict = {
         "id": str(row.id),
         "title": row.title,
-        "content": row.description,
+        "content": row.content,
         "tags": row.tags or [],
         "type": "choice",
         "choices": row.choices or [],
@@ -157,7 +233,7 @@ def _sync_event_to_redis(row):
         "rarity": row.rarity or "common",
         "era": getattr(row, "era", "era:2020s"),
     }
-    _r_hset(redis_key, str(row.id), event_dict)
+    r_hset(redis_key, str(row.id), event_dict)
 
 
 # ============ Talents ============
@@ -282,4 +358,4 @@ def _sync_talent_to_redis(row):
         "slot_weight": row.slot_weight or 1.0,
         "is_premium": row.is_premium or False,
     }
-    _r_hset(redis_key, field, talent_dict)
+    r_hset(redis_key, field, talent_dict)

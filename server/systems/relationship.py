@@ -1,10 +1,14 @@
+"""
+关系系统
+管理玩家与NPC之间的关系，包括亲密度、关系状态（陌生人/熟人/朋友/密友/恋人/对手/敌人），
+以及关系事件触发机制的检测。所有数据持久化到数据库。
+"""
+
 import logging
 from datetime import datetime
-from redis_client import r_hset, r_hget, r_hgetall, r_set, r_get
 
 logger = logging.getLogger(__name__)
 
-RELATION_KEY = "relation"
 RELATION_STATUS = ["stranger", "acquaintance", "friend", "close_friend", "lover", "rival", "enemy"]
 INTIMACY_THRESHOLDS = {
     "stranger": (-100, 0),
@@ -17,61 +21,73 @@ INTIMACY_THRESHOLDS = {
 }
 
 
-def get_relation_key(player_id, npc_id):
-    ids = sorted([player_id, npc_id])
-    return f"{ids[0]}:{ids[1]}"
+def _get_status(intimacy):
+    if intimacy >= 80:
+        return "lover"
+    elif intimacy >= 50:
+        return "close_friend"
+    elif intimacy >= 20:
+        return "friend"
+    elif intimacy >= 0:
+        return "acquaintance"
+    elif intimacy >= -50:
+        return "rival"
+    else:
+        return "enemy"
 
 
 def get_relation(player_id, npc_id):
-    key = get_relation_key(player_id, npc_id)
-    data = r_hget(RELATION_KEY, key)
-    if not data:
+    from database import SessionLocal
+    from models.game import Relationship
+    db = SessionLocal()
+    try:
+        row = db.query(Relationship).filter(
+            Relationship.player_id == player_id,
+            Relationship.npc_id == npc_id,
+        ).first()
+        if row:
+            return {"intimacy": row.intimacy, "status": row.status, "history": row.history or [], "met_at": row.met_at.isoformat() if row.met_at else None}
         return {"intimacy": 0, "status": "stranger", "history": [], "met_at": None}
-    return data
+    finally:
+        db.close()
 
 
 def update_relation(player_id, npc_id, delta, event_text=""):
-    key = get_relation_key(player_id, npc_id)
-    relation = get_relation(player_id, npc_id)
-
-    current = relation.get("intimacy", 0)
-    new_val = max(-100, min(100, current + delta))
-    relation["intimacy"] = new_val
-
-    status = "stranger"
-    if new_val >= 80:
-        status = "lover"
-    elif new_val >= 50:
-        status = "close_friend"
-    elif new_val >= 20:
-        status = "friend"
-    elif new_val >= 0:
-        status = "acquaintance"
-    elif new_val >= -50:
-        status = "rival"
-    else:
-        status = "enemy"
-    relation["status"] = status
-
-    if event_text:
-        history = relation.get("history", [])
-        history.append({
-            "delta": delta,
-            "event": event_text[:100],
-            "timestamp": datetime.now().isoformat(),
-        })
-        relation["history"] = history[-20:]
-
-    if not relation.get("met_at"):
-        relation["met_at"] = datetime.now().isoformat()
-
-    r_hset(RELATION_KEY, key, relation)
-    return relation
+    from database import SessionLocal
+    from models.game import Relationship
+    db = SessionLocal()
+    try:
+        row = db.query(Relationship).filter(
+            Relationship.player_id == player_id,
+            Relationship.npc_id == npc_id,
+        ).first()
+        if not row:
+            row = Relationship(
+                game_id=player_id,
+                player_id=player_id,
+                npc_id=npc_id,
+                intimacy=0,
+                status="stranger",
+            )
+            db.add(row)
+        current = row.intimacy or 0
+        new_val = max(-100, min(100, current + delta))
+        row.intimacy = new_val
+        row.status = _get_status(new_val)
+        if event_text:
+            history = row.history or []
+            history.append({"delta": delta, "event": event_text[:100], "timestamp": datetime.now().isoformat()})
+            row.history = history[-20:]
+        if not row.met_at:
+            row.met_at = datetime.now()
+        db.commit()
+        return {"intimacy": row.intimacy, "status": row.status, "history": row.history or [], "met_at": row.met_at.isoformat() if row.met_at else None}
+    finally:
+        db.close()
 
 
 def get_relation_trigger(status, intimacy):
     triggers = []
-
     if intimacy > 80:
         triggers.extend([
             {"type": "marry", "probability": 0.3, "event": "求婚"},
@@ -87,7 +103,6 @@ def get_relation_trigger(status, intimacy):
             {"type": "revenge", "probability": 0.3, "event": "复仇"},
             {"type": "betray", "probability": 0.2, "event": "陷害"},
         ])
-
     return triggers
 
 
@@ -96,7 +111,6 @@ def check_relation_triggers(player_id, npc_id):
     status = relation.get("status", "stranger")
     intimacy = relation.get("intimacy", 0)
     triggers = get_relation_trigger(status, intimacy)
-
     import random
     triggered = []
     for t in triggers:
@@ -106,15 +120,11 @@ def check_relation_triggers(player_id, npc_id):
 
 
 def get_all_relationships(player_id):
-    all_data = r_hgetall(RELATION_KEY)
-    relationships = []
-    for key, data in all_data.items():
-        parts = key.split(":")
-        if player_id in parts:
-            other_id = parts[1] if parts[0] == player_id else parts[0]
-            relationships.append({
-                "npc_id": other_id,
-                "intimacy": data.get("intimacy", 0),
-                "status": data.get("status", "stranger"),
-            })
-    return relationships
+    from database import SessionLocal
+    from models.game import Relationship
+    db = SessionLocal()
+    try:
+        rows = db.query(Relationship).filter(Relationship.player_id == player_id).all()
+        return [{"npc_id": r.npc_id, "intimacy": r.intimacy, "status": r.status} for r in rows]
+    finally:
+        db.close()

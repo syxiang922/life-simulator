@@ -1,11 +1,16 @@
-import json
+"""
+社交评论系统
+根据游戏事件的关键词自动识别事件类别，并生成对应风格的模拟评论，
+模拟社交媒体上其他玩家对事件的反应。评论数据持久化到数据库。
+"""
+
 import random
+import json
 import logging
-from redis_client import r_set, r_get, r_hset, r_hget, r_hgetall
+from datetime import datetime
 
 logger = logging.getLogger(__name__)
 
-COMMENTS_KEY = "comments"
 COMMENT_TRIGGERS = {
     "rich": ["wealth_change", "暴富", "发财", "赚到", "投资成功"],
     "poor": ["wealth_change", "破产", "负债", "被骗", "亏了"],
@@ -51,15 +56,45 @@ def generate_comments(event_text, count=3):
 
 
 def save_comments(event_id, comments):
-    r_hset(COMMENTS_KEY, event_id, {
-        "event_id": event_id,
-        "comments": comments,
-        "created_at": __import__("datetime").datetime.now().isoformat(),
-    })
+    from database import SessionLocal
+    from sqlalchemy import text
+    db = SessionLocal()
+    try:
+        db.execute(text(
+            "INSERT INTO comments (event_id, comments_data, created_at) VALUES (:eid, :data, NOW()) "
+            "ON DUPLICATE KEY UPDATE comments_data=:data, created_at=NOW()"
+        ), {"eid": event_id, "data": json.dumps(comments, ensure_ascii=False)})
+        db.commit()
+    except Exception:
+        try:
+            db.execute(text(
+                "CREATE TABLE IF NOT EXISTS comments (id INT AUTO_INCREMENT PRIMARY KEY, "
+                "event_id VARCHAR(100) UNIQUE, comments_data JSON, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)"
+            ))
+            db.commit()
+            db.execute(text(
+                "INSERT INTO comments (event_id, comments_data) VALUES (:eid, :data)"
+            ), {"eid": event_id, "data": json.dumps(comments, ensure_ascii=False)})
+            db.commit()
+        except Exception as e:
+            logger.warning(f"Failed to save comments: {e}")
+    finally:
+        db.close()
 
 
 def get_comments(event_id):
-    data = r_hget(COMMENTS_KEY, event_id)
-    if data:
-        return data.get("comments", [])
-    return []
+    from database import SessionLocal
+    from sqlalchemy import text
+    db = SessionLocal()
+    try:
+        result = db.execute(text("SELECT comments_data FROM comments WHERE event_id = :eid"), {"eid": event_id}).fetchone()
+        if result:
+            data = result[0]
+            if isinstance(data, str):
+                return json.loads(data)
+            return data if isinstance(data, list) else []
+        return []
+    except Exception:
+        return []
+    finally:
+        db.close()

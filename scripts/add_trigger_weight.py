@@ -1,5 +1,5 @@
-import sys, os
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+﻿import sys, os
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'server'))
 
 import pymysql
 from config import settings
@@ -12,14 +12,14 @@ conn = pymysql.connect(
 cursor = conn.cursor()
 
 try:
-    cursor.execute("ALTER TABLE events ADD COLUMN era VARCHAR(30) DEFAULT 'era:2020s'")
+    cursor.execute("ALTER TABLE events ADD COLUMN trigger_weight INT DEFAULT 100")
     conn.commit()
-    print("Added era column to events")
+    print("Added trigger_weight to events")
 except pymysql.err.OperationalError as e:
     if 'Duplicate' in str(e):
-        print("era column already exists")
+        print("trigger_weight already exists")
     else:
-        raise
+        print(f"Error: {e}")
 
 cursor.close()
 conn.close()
