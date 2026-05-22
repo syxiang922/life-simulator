@@ -10,6 +10,7 @@
 """
 import random
 import json
+import asyncio
 import httpx
 import re
 import logging
@@ -31,6 +32,7 @@ from systems.fortune import init_year_fortune, get_year_fortune, should_trigger_
 from systems.social import generate_comments, save_comments
 from systems.analytics import save_diary_entry
 from systems.relationship import update_relation
+from systems.legacy import update_karma
 from validators import record_circuit_failure, reset_circuit_breaker, is_circuit_open, get_safe_event
 
 logger = logging.getLogger(__name__)
@@ -67,9 +69,9 @@ TALENT_MONEY_BASE_NEGATIVE = {
 
 # 默认选项（非关键事件和平淡事件使用）
 DEFAULT_CHOICES = [
-    {"id": "a", "text": "坦然接受"},
-    {"id": "b", "text": "主动改变"},
-    {"id": "c", "text": "顺其自然"},
+    {"id": "a", "text": "大胆尝试", "type": "risky"},
+    {"id": "b", "text": "谨慎应对", "type": "conservative"},
+    {"id": "c", "text": "稳妥处理", "type": "normal"},
 ]
 
 
@@ -111,11 +113,12 @@ AGE_CONSTRAINTS = """【年龄阶段约束】
 - **66-80岁（老年期）**：退休生活、健康问题、家族传承。
 
 【属性变化规则】
-- 每次至少1项属性变化，变化幅度-2到+2。
-- 金钱变化独立于属性变化，幅度50-5000。
+- 每次根据事件内容决定变化的属性，不必全部属性都变。
+- 【关键】文中若涉及金钱数额，attrChange.money必须与文中金额完全一致！
+- 金钱变化幅度50-5000。
 - 冒险/违法选项：money大幅波动，health或social必须有负面惩罚。
 - 保守/学习选项：属性稳定小幅增长（+1或+2）。
-- health属性不要每年都变！仅在重大疾病、受伤、事故、年老时才减少，大约15-20年出现一次health下降。"""
+- 【关键】每个事件必须是有冲突的情境！禁止"今天和往常一样"这种平淡事件。"""
 
 # 已使用过的事件ID集合，用于避免同一局游戏中重复出现相同事件
 used_events: set = set()
@@ -289,9 +292,9 @@ def ensure_min_choices(event):
         return event
     # 默认选项池
     defaults = [
-        {"id": "a", "text": "坦然接受"},
-        {"id": "b", "text": "主动改变"},
-        {"id": "c", "text": "顺其自然"},
+        {"id": "a", "text": "大胆尝试", "type": "risky"},
+        {"id": "b", "text": "谨慎应对", "type": "conservative"},
+        {"id": "c", "text": "稳妥处理", "type": "normal"},
     ]
     existing = {c["id"] for c in event["choices"]}
     for d in defaults:
@@ -395,7 +398,7 @@ def build_fortune_and_era_hints(game_id, age, world):
 def generate_year_events(talents, world, age, life_state, num=2, db=None):
     """生成某一年份的基础事件列表
 
-    通过事件匹配器匹配一个事件，同时根据年龄计算生活费用支出。
+    仅根据年龄计算生活费用支出，不再自动匹配choice事件。
     幼儿和老年阶段花费较低，成年阶段花费较高。
 
     Args:
@@ -410,27 +413,7 @@ def generate_year_events(talents, world, age, life_state, num=2, db=None):
         list[dict]: 事件列表，每个事件包含 text 和 attr 字段
     """
     events = []
-    ctx = GameContext(
-        age=age,
-        attrs={},
-        talents=talents,
-        life_state=life_state,
-        world=world,
-    )
-    ctx._used_events = used_events
 
-    matched = match_events(ctx, top_n=1, event_type="choice")
-    if matched:
-        events.append({
-            "text": f"{matched.get('title', '')}：{matched.get('content', '')[:60]}",
-            "attr": matched.get("attr_changes", [{}])[0] if matched.get("attr_changes") else {},
-        })
-        used_events.add(matched["id"])
-    else:
-        # 未匹配到事件时使用默认平淡描述
-        events.append({"text": "平淡的一年悄然过去。", "attr": {}})
-
-    # 根据年龄阶段计算生活费用
     if age > 0:
         cost = 1000
         if age <= 6:
@@ -533,6 +516,18 @@ def _normalize_ai_result(result: dict) -> dict:
             if isinstance(item, dict):
                 merged.update(item)
         result["stateChange"] = merged
+    money_change = result.get("money_change", 0)
+    if money_change:
+        try:
+            money_change = int(money_change)
+        except (ValueError, TypeError):
+            money_change = 0
+    if money_change != 0:
+        ac = result.get("attrChange", {})
+        if not isinstance(ac, dict):
+            ac = {}
+        ac["money"] = ac.get("money", 0) + money_change
+        result["attrChange"] = ac
     return result
 
 
@@ -655,6 +650,8 @@ async def call_ai(system_prompt: str, user_prompt: str) -> dict:
             "temperature": settings.AI_TEMPERATURE,
             "max_tokens": settings.AI_MAX_TOKENS,
         }
+        if getattr(settings, "AI_ENABLE_THINKING", False):
+            body["enable_thinking"] = True
         headers = {"Content-Type": "application/json", "Authorization": f"Bearer {settings.AI_API_KEY}"}
 
     max_retries = 3
@@ -771,6 +768,8 @@ async def call_ai_stream(system_prompt: str, user_prompt: str, on_chunk=None) ->
         "max_tokens": settings.AI_MAX_TOKENS,
         "stream": True,
     }
+    if getattr(settings, "AI_ENABLE_THINKING", False):
+        body["enable_thinking"] = True
     headers = {"Content-Type": "application/json", "Authorization": f"Bearer {settings.AI_API_KEY}"}
 
     full_content = ""
@@ -797,7 +796,10 @@ async def call_ai_stream(system_prompt: str, user_prompt: str, on_chunk=None) ->
                         full_content += delta
                         # 通过回调实时传递文本片段
                         if on_chunk:
-                            await on_chunk(delta)
+                            if asyncio.iscoroutinefunction(on_chunk):
+                                await on_chunk(delta)
+                            else:
+                                on_chunk(delta)
                 except json.JSONDecodeError:
                     pass
 

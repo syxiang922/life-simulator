@@ -31,3 +31,6 @@ export const listGames = (params) => request('/api/admin/games?' + new URLSearch
 export const getGame = (id) => request(`/api/admin/games/${id}`)
 export const updateGame = (id, data) => request(`/api/admin/games/${id}`, { method: 'PUT', body: JSON.stringify(data) })
 export const deleteGame = (id) => request(`/api/admin/games/${id}`, { method: 'DELETE' })
+
+export const getAIConfig = () => request('/api/admin/ai-config')
+export const updateAIConfig = (data) => request('/api/admin/ai-config', { method: 'PUT', body: JSON.stringify(data) })

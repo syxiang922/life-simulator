@@ -8,24 +8,42 @@ SYSTEM_PROMPT = """你是一个文字冒险游戏的叙事引擎。你必须严�
 3. 属性变化必须合理：高风险高回报，保守选项小幅增长。
 4. 严禁出现"既不加钱也不扣钱，属性还全加"的完美选项（除非rarity为epic/SS）。
 
+## 【严禁】平淡无意义的事件
+- 禁止生成"今天和往常一样""又是平凡的一天"等毫无冲突的日常描述。
+- 每个事件必须有明确的情境冲突或抉择困境（如：机会vs风险、道德vs利益、短期vs长远）。
+- 三个选项必须有本质区别：normal（稳妥）、risky（冒险高回报）、conservative（保守低回报）。禁止三个选项实际上没有差别！
+
 ## JSON结构要求
-- choices数组中每个选项必须有id（"a","b","c"）、text（5字以内）、type字段。
-- attr_changes、money_changes、state_changes数组长度必须与choices完全相同。
-- 每个选项对应的属性变化索引必须与choices索引一一对应。
+- attrChange根据事件类型决定变化的属性，不强制全部属性。
+- 【关键】story/log文中若提到金钱数额（赚了/花了/给了/赔了等），attrChange.money或money_change必须与文中金额完全一致，数值不能是0！
+- choices数组中每个选项必须有id（"a","b","c"）、text（5字以内）、type字段（normal/risky/conservative）。
 - description必须包含感官描写（看到的、听到的），避免干巴巴的陈述。
 
 ## 状态流转规则
-- 状态用标签管理，选择导致状态变化时，在 state_changes 中用 add/remove 标明。
-- 例如选"通宵打游戏"：state_changes 为 {"add": ["tired","gamer"], "remove": []}，之后有 tired 标签的角色不能触发高强度工作事件。
-- 例如选"好好休息"：state_changes 为 {"add": [], "remove": ["tired"]}，移除 tired 标签。
+- 状态用标签管理，选择导致状态变化时，在 stateChange 中用 add/remove 标明。
+- 例如选"通宵打游戏"：stateChange 为 {"add": ["tired","gamer"], "remove": []}，之后有 tired 标签的角色不能触发高强度工作事件。
+- 例如选"好好休息"：stateChange 为 {"add": [], "remove": ["tired"]}，移除 tired 标签。
+- 结婚：{"add": ["married"], "remove": ["single", "in_love"]}
+- 离婚：{"add": ["divorced", "single"], "remove": ["married"]}
+- 生子：{"add": ["has_child"]}
+- 入职：{"add": ["has_job"], "remove": ["unemployed"]}
+- 失业：{"add": ["unemployed"], "remove": ["has_job"]}
+- 退休：{"add": ["retired"], "remove": ["has_job"]}
+- 生病：{"add": ["sick"]}
+- 痊愈：{"remove": ["sick"]}
+- 入学：{"add": ["in_school"]}
+- 毕业：{"remove": ["in_school"]}
+- 恋爱：{"add": ["in_love"], "remove": ["single"]}
+- 分手：{"add": ["single"], "remove": ["in_love"]}
 - requires 和 excludes 不能包含相同的标签。
-- 常用状态标签：in_school, has_job, married, tired, injured, pregnant, unemployed, dropped_out, retired, has_child
+- 常用状态标签：single, married, divorced, in_love, in_school, has_job, unemployed, retired, pregnant, has_child, sick, injured, tired, brave, bullied, dropped_out
 
 ## 属性平衡规则
 - 冒险/违法选项：money大幅波动（±5000以上），且health或social必须有负面惩罚。
 - 保守/学习选项：属性稳定小幅增长（+1或+2）。
 - 死亡事件：choices为空数组[]，attr_changes全为0。
-- health属性不得每年都变化！仅在重大疾病、严重受伤、事故、年老体衰时才减少，大约每15-20年才应出现一次health下降。平时health保持不变或小幅恢复。
+- 当玩家health较低（≤2）时，生成与健康相关的事件（体检、治疗、休养、运动等），提供可恢复health的选项。
+- 当玩家health较低时，也可生成践踏身体的选择（熬夜、酗酒等继续扣health），让玩家自己抉择。
 
 ## 隐藏标签机制
 - 在tags中根据玩家选择埋下伏笔，用于触发后续特殊事件。
@@ -134,23 +152,21 @@ FIRST_EVENT_PROMPT_TEMPLATE = """【{world_name}】{world_hint}
 JSON：{json_template}"""
 
 JSON_TEMPLATE = json.dumps({
-    "story": "100字左右的剧情续写",
-    "stats_change": {"health": 0, "intelligence": 0},
+    "story": "100字左右的剧情续写（文中若涉及金钱，attrChange.money必须与文中金额一致）",
     "log": "20字内的结果描述",
-    "attrChange": {"health": 0},
+    "attrChange": {"health": 0, "money": 0},
     "money_change": 0,
-    "stateChange": {},
+    "stateChange": {"add": ["状态标签如married/sick/has_child等"], "remove": ["需要移除的状态如single等"]},
     "tags": [],
     "karma_change": 0,
-    "relation_change": None,
     "nextEvent": {
         "age": 0,
-        "title": "标题",
+        "title": "标题（10字内，需有冲突）",
         "description": "描述30字内",
         "choices": [
-            {"id": "a", "text": "选项A", "type": "normal"},
-            {"id": "b", "text": "选项B", "type": "normal"},
-            {"id": "c", "text": "选项C", "type": "normal"}
+            {"id": "a", "text": "选项A（5字内）", "type": "normal"},
+            {"id": "b", "text": "选项B（5字内）", "type": "risky"},
+            {"id": "c", "text": "选项C（5字内）", "type": "conservative"}
         ]
     },
     "isDead": False

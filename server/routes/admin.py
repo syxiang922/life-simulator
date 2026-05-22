@@ -40,23 +40,32 @@ async def check_token(req: Request):
 @router.get("/games")
 async def list_games(req: Request, db: Session = Depends(get_db)):
     world = req.query_params.get("world")
+    game_id = req.query_params.get("gameId")
+    ip = req.query_params.get("ip")
+    is_finished = req.query_params.get("isFinished")
     page = int(req.query_params.get("page", "1"))
     page_size = int(req.query_params.get("pageSize", "20"))
 
     q = db.query(Game)
     if world:
         q = q.filter(Game.world == world)
+    if game_id:
+        q = q.filter(Game.game_id.like(f"%{game_id}%"))
+    if ip:
+        q = q.filter(Game.ip.like(f"%{ip}%"))
+    if is_finished is not None and is_finished != "":
+        q = q.filter(Game.is_finished == int(is_finished))
 
     total = q.count()
     rows = q.order_by(Game.updated_at.desc()).offset((page - 1) * page_size).limit(page_size).all()
 
     return make_resp(data={
         "list": [{
-            "id": r.id, "gameId": r.game_id, "world": r.world,
+            "id": r.id, "gameId": r.game_id, "ip": r.ip or "", "deviceId": r.device_id or "", "world": r.world,
             "nickname": r.nickname or "", "gender": r.gender,
             "age": r.age, "phase": r.phase,
             "is_finished": bool(r.is_finished),
-            "score": r.score, "talents": r.talents,
+            "score": r.score, "ending_title_name": r.ending_title_name or "", "talents": r.talents,
             "attrs": r.attrs, "created_at": str(r.created_at) if r.created_at else "",
             "updated_at": str(r.updated_at) if r.updated_at else "",
         } for r in rows],
@@ -70,7 +79,7 @@ async def get_game(game_id: str, req: Request, db: Session = Depends(get_db)):
     if not game:
         return make_resp(404, msg="游戏不存在")
     return make_resp(data={
-        "id": game.id, "gameId": game.game_id, "world": game.world,
+        "id": game.id, "gameId": game.game_id, "ip": game.ip or "", "deviceId": game.device_id or "", "world": game.world,
         "nickname": game.nickname or "", "gender": game.gender,
         "age": game.age, "phase": game.phase,
         "is_finished": bool(game.is_finished),
@@ -101,6 +110,9 @@ async def delete_game(game_id: str, db: Session = Depends(get_db)):
 async def list_events(req: Request, db: Session = Depends(get_db)):
     world = req.query_params.get("world")
     category = req.query_params.get("category")
+    title = req.query_params.get("title")
+    age_min = req.query_params.get("ageMin")
+    age_max = req.query_params.get("ageMax")
     page = int(req.query_params.get("page", "1"))
     page_size = int(req.query_params.get("pageSize", "20"))
 
@@ -109,6 +121,12 @@ async def list_events(req: Request, db: Session = Depends(get_db)):
         q = q.filter(Event.world == world)
     if category:
         q = q.filter(Event.category == category)
+    if title:
+        q = q.filter(Event.title.like(f"%{title}%"))
+    if age_min is not None:
+        q = q.filter(Event.age_max >= int(age_min))
+    if age_max is not None:
+        q = q.filter(Event.age_min <= int(age_max))
 
     total = q.count()
     rows = q.order_by(Event.id.desc()).offset((page - 1) * page_size).limit(page_size).all()
@@ -132,7 +150,7 @@ async def get_event(event_id: int, db: Session = Depends(get_db)):
         return make_resp(404, msg="事件不存在")
     return make_resp(data={
         "id": row.id, "world": row.world, "title": row.title,
-        "description": row.content or row.description, "choices": row.choices,
+        "description": row.content or row.description or "", "choices": row.choices,
         "attr_changes": row.attr_changes, "money_changes": row.money_changes,
         "state_changes": row.state_changes,
         "tags": row.tags, "rarity": row.rarity,
@@ -216,8 +234,7 @@ async def delete_event(event_id: int, db: Session = Depends(get_db)):
 
 
 def _sync_event_to_redis(row):
-    from cache import EVENT_KEY
-    redis_key = f"{EVENT_KEY}:{row.world}"
+    redis_key = f"events:{row.world}"
     event_dict = {
         "id": str(row.id),
         "title": row.title,
@@ -359,3 +376,48 @@ def _sync_talent_to_redis(row):
         "is_premium": row.is_premium or False,
     }
     r_hset(redis_key, field, talent_dict)
+
+
+# ============ AI Config ============
+
+from models.game import AIConfig
+
+
+@router.get("/ai-config")
+async def get_ai_config(db: Session = Depends(get_db)):
+    cfg = db.query(AIConfig).first()
+    if not cfg:
+        return make_resp(data=None)
+    key = cfg.api_key
+    masked = key[:8] + "*" * (len(key) - 12) + key[-4:] if len(key) > 12 else key
+    return make_resp(data={
+        "id": cfg.id, "endpoint": cfg.endpoint, "api_key": masked,
+        "api_key_full": key,
+        "model": cfg.model, "temperature": cfg.temperature,
+        "max_tokens": cfg.max_tokens, "enable_thinking": bool(cfg.enable_thinking),
+    })
+
+
+@router.put("/ai-config")
+async def update_ai_config(req: Request, db: Session = Depends(get_db)):
+    body = await req.json()
+    cfg = db.query(AIConfig).first()
+    if not cfg:
+        cfg = AIConfig()
+        db.add(cfg)
+    for field in ["endpoint", "api_key", "model", "temperature", "max_tokens", "enable_thinking"]:
+        if field in body:
+            val = body[field]
+            if field == "api_key" and val and "*" in str(val) and "***" in str(val):
+                continue
+            setattr(cfg, field, val)
+    db.commit()
+    db.refresh(cfg)
+    from config import settings
+    settings.AI_ENDPOINT = cfg.endpoint
+    settings.AI_API_KEY = cfg.api_key
+    settings.AI_MODEL = cfg.model
+    settings.AI_TEMPERATURE = cfg.temperature or 0.9
+    settings.AI_MAX_TOKENS = cfg.max_tokens or 2000
+    settings.AI_ENABLE_THINKING = bool(cfg.enable_thinking)
+    return make_resp(data={"msg": "保存成功"})

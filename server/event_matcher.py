@@ -99,6 +99,7 @@ def _check_hard_conditions(event, ctx):
 def _calc_soft_score(event, ctx):
     score = 0
     tags = event.get("tags", [])
+    category = event.get("category", "")
 
     for tag in tags:
         if tag.startswith("age:") or tag.startswith("stat:"):
@@ -123,6 +124,18 @@ def _calc_soft_score(event, ctx):
             cat = tag.split(":", 1)[1]
             if cat in category_weights:
                 score += category_weights[cat]
+
+    health = ctx.get_attr("health")
+    if health <= 2 and category in ("health", "medical", "recovery"):
+        score += 20
+    elif health <= 3 and category in ("health", "medical", "recovery"):
+        score += 10
+
+    attr_changes = event.get("attr_changes", [])
+    if health <= 2 and attr_changes:
+        for ac in attr_changes:
+            if isinstance(ac, dict) and ac.get("health", 0) > 0:
+                score += 15
 
     return score
 
@@ -174,5 +187,9 @@ def calculate_encounter_probability(ctx, location_traffic=0.3):
     social = ctx.get_attr("social")
     if ctx.world == "xianxia":
         social = ctx.get_attr("luck")
-    p = (social * 0.01) + location_traffic
+    age = ctx.age
+    age_factor = 1.0
+    if age > 50:
+        age_factor = max(0.1, 1.0 - (age - 50) * 0.02)
+    p = (social * 0.01) + (location_traffic * age_factor)
     return min(p, 0.6)

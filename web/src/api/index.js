@@ -4,10 +4,19 @@
  */
 const BASE = ''
 
-// 通用请求封装，自动处理 JSON 响应
+function getDeviceId() {
+  let id = localStorage.getItem('life_device_id')
+  if (!id) {
+    id = 'dev_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 10)
+    localStorage.setItem('life_device_id', id)
+  }
+  return id
+}
+
 async function request(url, options = {}) {
+  const headers = { 'Content-Type': 'application/json', 'X-Device-Id': getDeviceId(), ...options.headers }
   const resp = await fetch(BASE + url, {
-    headers: { 'Content-Type': 'application/json', ...options.headers },
+    headers,
     ...options,
   })
   const contentType = resp.headers.get('content-type') || ''
@@ -31,8 +40,12 @@ export const lifeCreateGame = (data) => request('/api/life/create', { method: 'P
 export const lifeChoose = (data) => request('/api/life/choose', { method: 'POST', body: JSON.stringify(data) })
 // 结束游戏并获取结局
 export const lifeFinish = (data) => request('/api/life/finish', { method: 'POST', body: JSON.stringify(data) })
-// 重新开始游戏
+// 重新开始游戏（标记为已结束）
 export const lifeRestart = (data) => request('/api/life/restart', { method: 'POST', body: JSON.stringify(data) })
+// 检查IP是否有进行中的游戏
+export const checkIpGame = () => request('/api/life/check-ip')
+// 继续进行中的游戏
+export const continueGame = (gameId) => request(`/api/life/continue/${gameId}`)
 // 获取排行榜数据
 export const getLeaderboard = (params) => request('/api/life/leaderboard?' + new URLSearchParams(params))
 

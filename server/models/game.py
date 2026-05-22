@@ -22,6 +22,8 @@ class Game(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     game_id = Column(String(36), unique=True, nullable=False, index=True, comment="游戏唯一ID")
+    ip = Column(String(45), nullable=True, index=True, comment="玩家IP地址")
+    device_id = Column(String(64), nullable=True, index=True, comment="设备唯一标识")
     world = Column(String(20), nullable=False, comment="世界类型: modern/xianxia/bazi")
     nickname = Column(String(50), nullable=True, comment="玩家昵称")
     gender = Column(String(10), nullable=False, comment="性别: 男/女")
@@ -60,6 +62,8 @@ class Game(Base):
     __table_args__ = (
         Index("idx_games_world", "world"),
         Index("idx_games_finished", "is_finished"),
+        Index("idx_games_ip_finished", "ip", "is_finished"),
+        Index("idx_games_device_finished", "device_id", "is_finished"),
     )
 
 
@@ -118,7 +122,8 @@ class Event(Base):
     
     # 事件内容
     title = Column(String(100), nullable=False, comment="事件标题")
-    content = Column(Text, nullable=False, comment="事件描述")
+    content = Column(Text, nullable=True, comment="事件描述(新)")
+    description = Column(Text, nullable=False, comment="事件描述(旧)")
     category = Column(String(50), nullable=True, comment="事件类别: career/family/health...")
     tags = Column(JSON, nullable=True, comment="事件标签")
     
@@ -135,6 +140,7 @@ class Event(Base):
     is_active = Column(SmallInteger, default=1, comment="是否启用")
     era = Column(String(30), nullable=True, comment="时代: era:2020s")
     mainline = Column(String(50), nullable=True, comment="主线: modern/xianxia/bazi")
+    cached_results = Column(JSON, nullable=True, comment="缓存各选项的AI结果: {choice_id: {story, attrChange, ...}}")
 
     __table_args__ = (
         Index("idx_events_world_age", "world", "age_min", "age_max"),
@@ -242,3 +248,18 @@ class Statistic(Base):
     __table_args__ = (
         Index("idx_stats_type_key", "stat_type", "stat_key", unique=True),
     )
+
+
+class AIConfig(Base):
+    """AI配置表 - 存储AI调用的相关配置"""
+    __tablename__ = "ai_config"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    endpoint = Column(String(500), nullable=False, default="https://api.deepseek.com/v1/chat/completions", comment="API端点")
+    api_key = Column(String(200), nullable=False, default="", comment="API密钥")
+    model = Column(String(100), nullable=False, default="deepseek-chat", comment="模型名称")
+    temperature = Column(Float, default=0.9, comment="温度参数")
+    max_tokens = Column(Integer, default=2000, comment="最大token数")
+    enable_thinking = Column(SmallInteger, default=0, comment="是否启用深度思考")
+    
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), comment="更新时间")

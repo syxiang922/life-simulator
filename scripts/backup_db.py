@@ -1,36 +1,40 @@
-﻿import pymysql
-import json
+﻿import sys, os
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'server'))
+from database import engine
+from sqlalchemy import text
 from datetime import datetime
 
-conn = pymysql.connect(host='localhost', port=3306, user='root', password='FTCEJ3^bPDkC6p%p', database='life_simulator')
-cursor = conn.cursor(pymysql.cursors.DictCursor)
-
+backup_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'backup')
+os.makedirs(backup_dir, exist_ok=True)
 ts = datetime.now().strftime('%Y%m%d_%H%M%S')
-sql_file = f'db_backup_{ts}.sql'
 
-with open(sql_file, 'w', encoding='utf-8') as f:
-    f.write('USE life_simulator;\n\n')
-    
-    cursor.execute('SELECT * FROM events')
-    rows = cursor.fetchall()
-    f.write(f'-- Events ({len(rows)} rows)\n')
-    
-    for row in rows:
-        cols = ', '.join('`' + k + '`' for k in row.keys())
-        vals = []
-        for v in row.values():
-            if v is None:
-                vals.append('NULL')
-            elif isinstance(v, (dict, list)):
-                s = json.dumps(v, ensure_ascii=False).replace("'", "\\'")
-                vals.append("'" + s + "'")
-            elif isinstance(v, str):
-                vals.append("'" + v.replace("'", "\\'") + "'")
-            else:
-                vals.append(str(v))
-        val_str = ', '.join(vals)
-        f.write('INSERT INTO events (' + cols + ') VALUES (' + val_str + ');\n')
+sql_lines = ['-- Life Simulator DB Backup', f'-- Generated: {datetime.now()}', '']
 
-print(f'SQL backup: {sql_file}')
-print(f'Events: {len(rows)}')
-conn.close()
+with engine.connect() as conn:
+    result = conn.execute(text('SHOW TABLES'))
+    tables = [row[0] for row in result]
+    
+    for table in tables:
+        result = conn.execute(text(f'SELECT * FROM `{table}`'))
+        columns = list(result.keys())
+        rows = result.fetchall()
+        if rows:
+            col_str = ', '.join(f'`{c}`' for c in columns)
+            for row in rows:
+                vals = []
+                for v in row:
+                    if v is None:
+                        vals.append('NULL')
+                    elif isinstance(v, (int, float)):
+                        vals.append(str(v))
+                    else:
+                        escaped = str(v).replace('\\', '\\\\').replace("'", "\\'")
+                        vals.append(f"'{escaped}'")
+                sql_lines.append(f'INSERT INTO `{table}` ({col_str}) VALUES ({", ".join(vals)});')
+
+filepath = os.path.join(backup_dir, f'life_simulator_{ts}.sql')
+with open(filepath, 'w', encoding='utf-8') as f:
+    f.write('\n'.join(sql_lines))
+
+size_kb = os.path.getsize(filepath) // 1024
+print(f'Backup OK: {os.path.basename(filepath)} ({size_kb} KB, {len(sql_lines)} lines)')

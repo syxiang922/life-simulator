@@ -11,6 +11,21 @@
         <div class="lb-badge" @click="goToLeaderboard">排行榜</div>
         <div class="section-title">AI 人生模拟器</div>
         <div class="section-desc">选择一个世界，开始你的人生旅程</div>
+        <div v-if="ipChecking" class="ongoing-check" style="text-align:center;padding:12px 0;color:#999">检测存档中...</div>
+        <div v-else-if="ongoingGame" class="ongoing-panel">
+          <div class="ongoing-title">检测到未完成的人生</div>
+          <div class="ongoing-info">
+            <el-tag size="small">{{ WORLD_NAMES[ongoingGame.world] }}</el-tag>
+            <el-tag size="small" type="info">{{ ongoingGame.gender }}</el-tag>
+            <el-tag v-if="ongoingGame.nickname" size="small" type="success">{{ ongoingGame.nickname }}</el-tag>
+            <el-tag size="small" type="warning">{{ ongoingGame.age }}岁</el-tag>
+          </div>
+          <div class="ongoing-actions">
+            <el-button type="primary" size="large" round @click="doContinueGame" class="btn-main">继续游玩</el-button>
+            <el-button size="large" round @click="doAbandonGame" :loading="restarting" class="btn-back">重新开始</el-button>
+          </div>
+        </div>
+        <template v-else>
         <div class="world-cards">
           <div v-for="w in worlds" :key="w.key" :class="['world-card', { selected: form.world === w.key }]" @click="form.world = w.key">
             <div class="world-icon">{{ w.icon }}</div>
@@ -21,6 +36,7 @@
         <div class="step-actions">
           <el-button type="primary" size="large" round @click="goToTalents" :disabled="!form.world" class="btn-main">开始这一世</el-button>
         </div>
+        </template>
       </div>
 
       <!-- 第二步：天赋抽取页面 -->
@@ -151,6 +167,10 @@
             <div v-if="gameData.talents && gameData.talents.length" class="abh-talents">
               <span class="abh-talents-label">天赋</span>
               <el-tag v-for="t in gameData.talents" :key="t.name" :type="talentTagType(t)" size="small">{{ t.name }}</el-tag>
+            </div>
+            <div v-if="gameData.playerTags && gameData.playerTags.length" class="abh-status">
+              <span class="abh-status-label">状态</span>
+              <el-tag v-for="tag in displayPlayerTags" :key="tag" :type="statusTagType(tag)" size="small">{{ statusTagLabel(tag) }}</el-tag>
             </div>
           </div>
           <!-- 初始背景故事面板（点击开始人生） -->
@@ -367,12 +387,13 @@
  * LifeSimulator 组件逻辑
  * 管理人生模拟器的完整游戏流程、状态和交互
  */
-import { ref, computed, reactive, nextTick } from 'vue'
+import { ref, computed, reactive, nextTick, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Loading } from '@element-plus/icons-vue'
 import {
   lifeDrawTalents, lifeRefreshTalent, lifeMidGameDraw, lifeMidGameSelect,
   lifeCreateGame, lifeChoose, lifeFinish, lifeRestart, getLeaderboard,
+  checkIpGame, continueGame,
 } from '../api'
 
 // ===== 八字与世界观常量 =====
@@ -403,6 +424,23 @@ function talentTagType(t) {
   const r = t.rarity || t.grade || 'C'
   if (['epic', 'SS', 'S'].includes(r)) return 'danger'
   if (['rare', 'A'].includes(r)) return 'warning'
+  return 'info'
+}
+
+const STATUS_LABELS = {
+  married: '已婚', divorced: '离异', single: '单身', in_love: '热恋',
+  has_child: '有子女', pregnant: '怀孕', in_school: '在校', has_job: '在职',
+  unemployed: '失业', retired: '退休', sick: '生病', injured: '受伤',
+  dropped_out: '辍学', brave: '勇敢', bullied: '被霸凌', vocational: '职高',
+  tired: '疲惫', gamer: '游戏迷', gamer_potential: '游戏天赋',
+}
+
+function statusTagLabel(tag) { return STATUS_LABELS[tag] || tag }
+
+function statusTagType(tag) {
+  if (['married', 'in_love', 'has_child', 'has_job', 'retired', 'brave'].includes(tag)) return 'success'
+  if (['divorced', 'unemployed', 'dropped_out', 'sick', 'injured', 'bullied', 'tired'].includes(tag)) return 'danger'
+  if (['pregnant', 'vocational', 'gamer'].includes(tag)) return 'warning'
   return 'info'
 }
 
@@ -468,8 +506,9 @@ const drawing = ref(false)
 const creating = ref(false)
 const restarting = ref(false)
 const refreshingIdx = ref(-1)
-const gameData = ref({ attrs: {}, talents: [], timeline: [], world: '' })
+const gameData = ref({ attrs: {}, talents: [], timeline: [], world: '', playerTags: [] })
 const displayAttrs = ref({})
+const displayPlayerTags = computed(() => (gameData.value.playerTags || []).filter(t => STATUS_LABELS[t]))
 const attrsBeforeResponse = ref({})
 const background = ref('')
 const currentEvent = ref(null)
@@ -502,6 +541,77 @@ const typewriterItem = ref(null)
 const typewriterTimer = ref(null)
 const gameFinishedButNotSummarized = ref(false)
 const finishedGameData = ref(null)
+const ongoingGame = ref(null)
+const ipChecking = ref(false)
+
+onMounted(async () => {
+  ipChecking.value = true
+  try {
+    const res = await checkIpGame()
+    if (res.code === 200 && res.data.hasOngoing) {
+      ongoingGame.value = res.data.game
+    }
+  } catch (e) {}
+  ipChecking.value = false
+})
+
+async function doContinueGame() {
+  if (!ongoingGame.value) return
+  const g = ongoingGame.value
+  ongoingGame.value = null
+  try {
+    const res = await continueGame(g.gameId)
+    if (res.code !== 200) return ElMessage.error(res.msg || '加载失败')
+    const d = res.data
+    gameData.value = {
+      gameId: d.gameId, world: d.world, gender: d.gender,
+      nickname: d.nickname || '', age: d.age, phase: d.phase,
+      attrs: d.attrs || {}, talents: d.talents || [], bazi: d.bazi,
+      isFinished: false, timeline: d.timeline || [],
+      lifeState: d.lifeState || {}, categoryWeights: d.categoryWeights || {},
+      midGameDraws: d.midGameDraws || {},
+      playerTags: (d.lifeState && d.lifeState.player_tags) || d.playerTags || [],
+    }
+    displayAttrs.value = { ...(d.attrs || {}) }
+    background.value = d.background || ''
+    currentEvent.value = d.currentEvent || null
+    step.value = 'playing'
+    gameStarted.value = !!(d.timeline && d.timeline.length > 1)
+    if (gameStarted.value) {
+      for (const entry of (d.timeline || [])) {
+        if (entry.event) {
+          feedItems.value.push({ type: 'log', age: entry.age, text: entry.event, attrChange: entry.attrChange || {} })
+        }
+      }
+      if (d.currentEvent) {
+        feedItems.value.push({ type: 'event', event: d.currentEvent })
+      }
+      await nextTick()
+      scrollFeed()
+    } else if (d.background) {
+      aiLoading.value = false
+    } else if (d.phase === 'birth') {
+      const initData = await initBackgroundStory(d.gameId)
+      if (initData) {
+        background.value = initData.background
+        gameData.value.timeline = [{ age: 0, event: `出生：${initData.background?.substring(0, 80)}...` }]
+        currentEvent.value = null
+      }
+    }
+  } catch (e) {
+    ElMessage.error('加载游戏失败')
+  }
+}
+
+async function doAbandonGame() {
+  if (!ongoingGame.value) return
+  restarting.value = true
+  try {
+    await lifeRestart({ gameId: ongoingGame.value.gameId })
+    ongoingGame.value = null
+  } catch (e) { ElMessage.error('操作失败') }
+  restarting.value = false
+}
 
 // ===== 工具与页面跳转函数 =====
 
@@ -579,20 +689,12 @@ async function refreshCard(idx) {
 
 // ===== 游戏创建与初始化 =====
 
-// 创建游戏并初始化故事：提交角色信息→创建游戏→流式获取初始故事
-async function createAndEnter() {
-  if (!form.nickname) randomNickname()
-  creating.value = true
+// 流式获取AI生成的身世背景，返回 background 数据，失败返回 null
+async function initBackgroundStory(gameId) {
+  aiLoading.value = true; background.value = ''; streamText.value = ''; streamShowing.value = false
   try {
-    const data = { world: form.world, gender: form.gender, nickname: form.nickname, talents: selectedTalent.value ? [{ name: selectedTalent.value.name, grade: selectedTalent.value.grade || selectedTalent.value.rarity, rarity: selectedTalent.value.grade || selectedTalent.value.rarity, desc: selectedTalent.value.desc, effect: selectedTalent.value.effect || {}, negative: selectedTalent.value.negative }] : [], mainline: '' }
-    if (form.world === 'bazi') data.bazi = { ...form.bazi }
-    else data.attrs = { ...form.attrs }
-    const res = await lifeCreateGame(data)
-    if (res.code !== 200) { ElMessage.error(res.msg || '创建失败'); creating.value = false; return }
-    gameData.value = res.data; displayAttrs.value = { ...res.data.attrs }; step.value = 'playing'; gameStarted.value = false
-    aiLoading.value = true; background.value = ''; streamText.value = ''; streamShowing.value = false
-    const resp = await fetch('/api/life/init-story?stream=1', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ gameId: res.data.gameId }) })
-    if (!resp.ok) { const err = await resp.json().catch(() => ({})); ElMessage.error(err.msg || '初始化失败'); aiLoading.value = false; creating.value = false; return }
+    const resp = await fetch('/api/life/init-story?stream=1', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ gameId }) })
+    if (!resp.ok) { const err = await resp.json().catch(() => ({})); ElMessage.error(err.msg || '初始化失败'); aiLoading.value = false; return null }
     const contentType = resp.headers.get('content-type') || ''
     let initData = null
     if (contentType.includes('text/event-stream')) {
@@ -610,6 +712,22 @@ async function createAndEnter() {
       }
     } else { const json = await resp.json(); initData = json.code === 200 ? json.data : null }
     streamShowing.value = false; aiLoading.value = false
+    return initData
+  } catch (e) { ElMessage.error('初始化失败'); aiLoading.value = false; return null }
+}
+
+// 创建游戏并初始化故事：提交角色信息→创建游戏→流式获取初始故事
+async function createAndEnter() {
+  if (!form.nickname) randomNickname()
+  creating.value = true
+  try {
+    const data = { world: form.world, gender: form.gender, nickname: form.nickname, talents: selectedTalent.value ? [{ name: selectedTalent.value.name, grade: selectedTalent.value.grade || selectedTalent.value.rarity, rarity: selectedTalent.value.grade || selectedTalent.value.rarity, desc: selectedTalent.value.desc, effect: selectedTalent.value.effect || {}, negative: selectedTalent.value.negative }] : [], mainline: '' }
+    if (form.world === 'bazi') data.bazi = { ...form.bazi }
+    else data.attrs = { ...form.attrs }
+    const res = await lifeCreateGame(data)
+    if (res.code !== 200) { ElMessage.error(res.msg || '创建失败'); creating.value = false; return }
+    gameData.value = res.data; displayAttrs.value = { ...res.data.attrs }; step.value = 'playing'; gameStarted.value = false
+    const initData = await initBackgroundStory(res.data.gameId)
     if (initData) { background.value = initData.background; gameData.value.timeline = [{ age: 0, event: `出生：${initData.background?.substring(0, 80)}...` }]; currentEvent.value = null }
   } catch (e) { ElMessage.error('创建失败'); aiLoading.value = false }
   creating.value = false
@@ -625,6 +743,7 @@ async function startGame() {
     const res = await lifeChoose({ gameId: gameData.value.gameId, choiceId: 'start' })
     if (res.code === 200) {
       gameStarted.value = true; lastResult.value = res.data; attrsBeforeResponse.value = { ...displayAttrs.value }; gameData.value.attrs = res.data.attrs; gameData.value.age = res.data.age; gameData.value.timeline = res.data.timeline || gameData.value.timeline
+      if (res.data.playerTags) gameData.value.playerTags = res.data.playerTags
       if (res.data.isFinished) { currentEvent.value = null; step.value = 'ending'; ending.value = { finalAttrs: res.data.attrs, timeline: gameData.value.timeline, ending: {} }; endingLoading.value = true; try { const finRes = await lifeFinish({ gameId: gameData.value.gameId }); if (finRes.code === 200) ending.value = finRes.data } catch (e) {} endingLoading.value = false }
       else {         feedItems.value.push({ type: 'log', age: -1, text: `出生：${background.value}`, attrChange: {} }); buildPendingItems(res.data, prevLen); revealNext() }
     } else ElMessage.error(res.msg || '启动失败')
@@ -660,6 +779,7 @@ async function doChoose(choiceId) {
     } else { resData = await resp.json() }
     streamShowing.value = false; if (!resData) { choosing.value = false; return }
     lastResult.value = resData; attrsBeforeResponse.value = { ...displayAttrs.value }; displayAttrs.value = { ...displayAttrs.value }; gameData.value.attrs = resData.attrs; gameData.value.age = resData.age; gameData.value.timeline = resData.timeline || gameData.value.timeline
+    if (resData.playerTags) gameData.value.playerTags = resData.playerTags
     if (resData.isFinished) {
       gameData.value.isFinished = true; currentEvent.value = null
       buildPendingItems(resData, prevLen); revealAll()
@@ -668,7 +788,7 @@ async function doChoose(choiceId) {
       finishedGameData.value = { finalAttrs: resData.attrs, timeline: gameData.value.timeline }
       feedItems.value.push({ type: 'death_hint', text: '点击任意处查看人生总结...' })
       scrollFeed()
-    } else if (resData.shouldDrawTalent) { buildPendingItems(resData, prevLen); revealNext(); await triggerMidDraw(resData.shouldDrawTalent) }
+    } else if (resData.shouldDrawTalent) { buildPendingItems(resData, prevLen); revealAll(); choosing.value = false; await triggerMidDraw(resData.shouldDrawTalent) }
     else { buildPendingItems(resData, prevLen); revealNext() }
   } catch (e) { ElMessage.error('请求失败') }
   choosing.value = false
@@ -678,10 +798,11 @@ async function doChoose(choiceId) {
 
 // 触发中途天赋抽取，获取天赋卡牌并显示弹窗
 async function triggerMidDraw(age) {
-  try {
-    const res = await lifeMidGameDraw({ gameId: gameData.value.gameId, age })
-    if (res.code === 200) { midDrawAge.value = age; midDrawRarity.value = res.data.rarity; midDrawNegative.value = !!res.data.negative; midDrawCards.value = res.data.cards.map(t => ({ ...t, rarity: t.grade || t.rarity, revealed: false, refreshed: false })); midDrawSelected.value = null; midDrawSelectedIdx.value = -1; midDrawVisible.value = true }
-  } catch (e) {}
+  feedItems.value.push({ type: 'log', age, text: `命运之门开启，${age}岁的你迎来了新的机遇...`, attrChange: {} })
+  scrollFeed()
+  await new Promise(r => setTimeout(r, 800))
+  const res = await lifeMidGameDraw({ gameId: gameData.value.gameId, age })
+  if (res && res.code === 200) { midDrawAge.value = age; midDrawRarity.value = res.data.rarity; midDrawNegative.value = !!res.data.negative; midDrawCards.value = res.data.cards.map(t => ({ ...t, rarity: t.grade || t.rarity, revealed: false, refreshed: false })); midDrawSelected.value = null; midDrawSelectedIdx.value = -1; midDrawVisible.value = true }
 }
 
 // 中途抽天赋时刷新（换一张）指定卡牌
@@ -694,7 +815,7 @@ async function doMidRefresh(idx) {
 // 中途抽天赋时确认选择，提交天赋并更新角色天赋列表
 async function doMidSelect(idx) {
   const talent = midDrawCards.value[idx]
-  try { const res = await lifeMidGameSelect({ gameId: gameData.value.gameId, age: midDrawAge.value, talent: { name: talent.name, grade: talent.grade || talent.rarity, rarity: talent.grade || talent.rarity, desc: talent.desc, effect: talent.effect || {}, negative: talent.negative } }); if (res.code === 200) { midDrawSelected.value = talent; gameData.value.talents = res.data.talents } else ElMessage.warning(res.msg || '选择失败')   } catch (e) { ElMessage.error('选择失败') }
+  try { const res = await lifeMidGameSelect({ gameId: gameData.value.gameId, age: midDrawAge.value, talent: { name: talent.name, grade: talent.grade || talent.rarity, rarity: talent.grade || talent.rarity, desc: talent.desc, effect: talent.effect || {}, negative: talent.negative } }); if (res.code === 200) { midDrawSelected.value = talent; gameData.value.talents = res.data.talents; gameData.value.attrs = res.data.attrs; displayAttrs.value = { ...res.data.attrs } } else ElMessage.warning(res.msg || '选择失败')   } catch (e) { ElMessage.error('选择失败') }
 }
 
 // ===== 游戏重启与重置 =====
@@ -702,16 +823,24 @@ async function doMidSelect(idx) {
 // 重新开始游戏（游戏进行中点击重新开始），调用后端重启接口
 async function doRestart() {
   restarting.value = true
-  try { const res = await lifeRestart({ gameId: gameData.value.gameId }); if (res.code === 200) { step.value = 'world'; resetForm() } else ElMessage.error(res.msg) } catch (e) { ElMessage.error('重启失败') }
+  try { const res = await lifeRestart({ gameId: gameData.value.gameId }); if (res.code === 200) { step.value = 'world'; resetForm(); ongoingGame.value = null } else ElMessage.error(res.msg) } catch (e) { ElMessage.error('重启失败') }
   restarting.value = false
 }
 
 // 结局页面"再来一次"，重置所有状态回到世界选择
-function startOver() { step.value = 'world'; resetForm() }
+async function startOver() {
+  step.value = 'world'; resetForm()
+  ipChecking.value = true
+  try {
+    const res = await checkIpGame()
+    if (res.code === 200 && res.data.hasOngoing) ongoingGame.value = res.data.game
+  } catch (e) {}
+  ipChecking.value = false
+}
 // 重置表单及所有游戏状态到初始值
 function resetForm() {
   form.world = ''; form.gender = '男'; form.nickname = form.nickname; form.attrs = { health: 0, wealth: 0, intelligence: 0, family: 0, appearance: 0 }; form.bazi = { yearGan: '', yearZhi: '', monthGan: '', monthZhi: '', dayGan: '', dayZhi: '', hourGan: '', hourZhi: '' }
-  drawnTalents.value = []; selectedTalent.value = null; selectedIdx.value = -1; drawRarity.value = ''; gameData.value = { attrs: {}, talents: [], timeline: [], world: '' }; displayAttrs.value = {}; attrsBeforeResponse.value = {}; background.value = ''; currentEvent.value = null; lastResult.value = null; ending.value = { ending: {}, finalAttrs: {}, timeline: [] }; gameStarted.value = false; feedItems.value = []; pendingItems.value = []; gameFinishedButNotSummarized.value = false; finishedGameData.value = null
+  drawnTalents.value = []; selectedTalent.value = null; selectedIdx.value = -1; drawRarity.value = ''; gameData.value = { attrs: {}, talents: [], timeline: [], world: '', playerTags: [] }; displayAttrs.value = {}; attrsBeforeResponse.value = {}; background.value = ''; currentEvent.value = null; lastResult.value = null; ending.value = { ending: {}, finalAttrs: {}, timeline: [] }; gameStarted.value = false; feedItems.value = []; pendingItems.value = []; gameFinishedButNotSummarized.value = false; finishedGameData.value = null; ongoingGame.value = null
 }
 
 // ===== 动态消息与打字机效果 =====
@@ -767,7 +896,7 @@ function revealNext() {
     for (const [k, v] of Object.entries(changes)) {
       if (v === 0) continue;
       const base = updated[k] ?? 0;
-      updated[k] = Math.max(0, base + v);
+      updated[k] = k === 'money' ? (base + v) : Math.max(0, base + v);
     }
     for (const k of Object.keys(gameData.value.attrs)) {
       if (updated[k] === undefined) updated[k] = gameData.value.attrs[k];
@@ -884,6 +1013,10 @@ function getRankIcon(idx) {
 .step-section .step-actions { margin-top: auto; }
 .section-title { font-size: 28px; font-weight: 800; color: #1e293b; margin-bottom: 16px; letter-spacing: 1px; }
 .section-desc { font-size: 15px; color: #94a3b8; margin-bottom: 32px; line-height: 1.6; }
+.ongoing-panel { background: linear-gradient(135deg, #f5f3ff, #ede9fe); border-radius: 16px; padding: 24px 20px; margin-bottom: 24px; border: 1.5px solid #c7d2fe; }
+.ongoing-title { font-size: 16px; font-weight: 700; color: #4338ca; margin-bottom: 12px; }
+.ongoing-info { display: flex; gap: 8px; justify-content: center; margin-bottom: 16px; flex-wrap: wrap; }
+.ongoing-actions { display: flex; gap: 12px; justify-content: center; }
 .nickname-row { display: flex; justify-content: center; margin-bottom: 24px; gap: 8px; }
 .nickname-row :deep(.el-input__wrapper) { border-radius: 10px; }
 .world-cards { display: grid; grid-template-columns: repeat(2, 180px); gap: 16px; justify-content: center; margin-bottom: 32px; }
@@ -1018,6 +1151,8 @@ function getRankIcon(idx) {
 .abh-item :deep(.el-progress-bar__outer) { background: #f1f5f9; }
 .abh-talents { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; padding-top: 10px; border-top: 1px solid #f1f5f9; }
 .abh-talents-label { font-size: 13px; color: #94a3b8; font-weight: 600; }
+.abh-status { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; padding-top: 8px; border-top: 1px solid #f1f5f9; }
+.abh-status-label { font-size: 13px; color: #94a3b8; font-weight: 600; }
 .game-feed-area { flex: 1; }
 .panel { background: #fff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 24px; box-shadow: 0 1px 3px rgba(0,0,0,0.04); }
 .panel-title { font-size: 16px; font-weight: 600; color: #64748b; margin-bottom: 16px; text-transform: uppercase; letter-spacing: 1px; }
