@@ -36,3 +36,18 @@ server/check_tables.py
 server/create_db.py
 server/create_tables.py
 server/recreate_tables.py
+
+# Export files
+server/export_data.json
+server/export_data.sql
+server/export_sql.py
+
+# Logs
+server/logs/
+
+# Temp files
+_new_styles_p2.txt
+web/src/views/_new_css_part1.txt
+web/src/views/new-styles.css
+scripts/
+backup/

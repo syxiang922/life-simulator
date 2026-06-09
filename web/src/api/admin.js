@@ -34,3 +34,8 @@ export const deleteGame = (id) => request(`/api/admin/games/${id}`, { method: 'D
 
 export const getAIConfig = () => request('/api/admin/ai-config')
 export const updateAIConfig = (data) => request('/api/admin/ai-config', { method: 'PUT', body: JSON.stringify(data) })
+
+export const listTags = (params) => request('/api/admin/tags?' + new URLSearchParams(params || {}))
+export const createTag = (data) => request('/api/admin/tags', { method: 'POST', body: JSON.stringify(data) })
+export const updateTag = (id, data) => request(`/api/admin/tags/${id}`, { method: 'PUT', body: JSON.stringify(data) })
+export const deleteTag = (id) => request(`/api/admin/tags/${id}`, { method: 'DELETE' })

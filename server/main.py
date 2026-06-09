@@ -55,6 +55,46 @@ for lv, name in LEVEL_NAMES.items():
 
 Base.metadata.create_all(bind=engine)
 
+from database import SessionLocal
+from models.tag_translation import TagTranslation as _TT
+_db = SessionLocal()
+if _db.query(_TT).count() == 0:
+    _seed = [
+        ("single", "单身", "status"), ("married", "已婚", "status"), ("divorced", "离异", "status"),
+        ("in_love", "热恋", "status"), ("has_child", "有子女", "status"), ("pregnant", "怀孕", "status"),
+        ("in_school", "在校", "status"), ("has_job", "在职", "status"), ("unemployed", "失业", "status"),
+        ("retired", "退休", "status"), ("sick", "生病", "status"), ("injured", "受伤", "status"),
+        ("dropped_out", "辍学", "status"), ("brave", "勇敢", "status"), ("bullied", "被霸凌", "status"),
+        ("tired", "疲惫", "status"), ("gamer", "游戏迷", "status"), ("weak", "体弱", "status"),
+        ("lonely", "孤独", "status"), ("rich", "富有", "status"), ("poor", "贫穷", "status"),
+        ("popular", "受欢迎", "status"), ("depressed", "抑郁", "status"), ("brave_potential", "勇敢潜质", "status"),
+        ("art_potential", "艺术潜质", "status"), ("anxious", "焦虑", "status"), ("careful", "谨慎", "status"),
+        ("hardworking", "努力", "status"), ("lazy", "懒散", "status"), ("kind", "善良", "status"),
+        ("introverted", "内向", "status"), ("extroverted", "外向", "status"), ("rebellious", "叛逆", "status"),
+        ("creative", "有创造力", "status"), ("optimistic", "乐观", "status"), ("pessimistic", "悲观", "status"),
+        ("confident", "自信", "status"), ("allergic", "过敏", "status"), ("recovering", "康复中", "status"),
+        ("social_butterfly", "社牛", "status"), ("has_friend", "有朋友", "status"), ("crybaby", "爱哭鬼", "status"),
+        ("obedient", "乖巧", "status"), ("gamer_potential", "游戏天赋", "status"), ("coding_talent", "编程天赋", "status"),
+        ("family_tension", "家庭矛盾", "status"), ("brave_reward", "勇敢奖励", "status"),
+        ("has_dance_hobby", "爱跳舞", "status"), ("parental_care", "受父母关爱", "status"),
+        ("in_daycare", "托育中", "status"), ("new_friend", "新朋友", "status"),
+        ("dance_club", "舞蹈社团", "status"), ("in_academic_club", "学术社团", "status"),
+        ("math_competition_focus", "数学竞赛", "status"), ("unbalanced", "发展不均", "status"),
+        ("in_research", "研究中", "status"), ("research_beginner", "科研入门", "status"),
+        ("sprayed_face", "被喷水", "status"), ("resilient_child", "坚韧小孩", "status"),
+        ("brave_kid", "勇敢小孩", "status"), ("bully_victim", "被欺负", "status"),
+        ("stood_up", "被放鸽子", "status"), ("defiant", "叛逆", "status"),
+        ("campus_notice", "校园知名度", "status"), (":death", "死亡", "status"),
+        ("health", "健康", "attr"), ("wealth", "家境", "attr"), ("intelligence", "智慧", "attr"),
+        ("appearance", "颜值", "attr"), ("social", "人缘", "attr"), ("money", "金钱", "attr"),
+        ("family", "亲情", "attr"), ("strength", "战力", "attr"), ("luck", "气运", "attr"),
+        ("happiness", "幸福", "attr"), ("karma", "业力", "other"),
+    ]
+    for k, z, c in _seed:
+        _db.add(_TT(tag_key=k, zh_label=z, category=c))
+    _db.commit()
+_db.close()
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -105,6 +145,18 @@ app.include_router(admin_router)
 @app.get("/api/health")
 async def health():
     return {"status": "ok"}
+
+
+@app.get("/api/tags")
+async def get_all_tags():
+    from database import SessionLocal
+    from models.tag_translation import TagTranslation as _TT
+    db = SessionLocal()
+    try:
+        rows = db.query(_TT).all()
+        return {"code": 200, "data": {r.tag_key: r.zh_label for r in rows}}
+    finally:
+        db.close()
 
 
 if __name__ == "__main__":

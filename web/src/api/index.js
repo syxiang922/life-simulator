@@ -48,4 +48,5 @@ export const checkIpGame = () => request('/api/life/check-ip')
 export const continueGame = (gameId) => request(`/api/life/continue/${gameId}`)
 // 获取排行榜数据
 export const getLeaderboard = (params) => request('/api/life/leaderboard?' + new URLSearchParams(params))
+export const getTags = () => request('/api/tags')
 

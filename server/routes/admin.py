@@ -3,6 +3,7 @@ import logging
 from datetime import datetime
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
+from models.tag_translation import TagTranslation
 from database import get_db
 from models.event import Event, Talent
 from models.game import Game
@@ -418,6 +419,73 @@ async def update_ai_config(req: Request, db: Session = Depends(get_db)):
     settings.AI_API_KEY = cfg.api_key
     settings.AI_MODEL = cfg.model
     settings.AI_TEMPERATURE = cfg.temperature or 0.9
-    settings.AI_MAX_TOKENS = cfg.max_tokens or 2000
+    settings.AI_MAX_TOKENS = cfg.max_tokens or 1000000
     settings.AI_ENABLE_THINKING = bool(cfg.enable_thinking)
     return make_resp(data={"msg": "保存成功"})
+
+
+# ============ Tag Translations ============
+
+
+@router.get("/tags")
+async def list_tags(req: Request, db: Session = Depends(get_db)):
+    if not _verify_token(req):
+        return make_resp(401, msg="未授权")
+    category = req.query_params.get("category")
+    q = db.query(TagTranslation)
+    if category:
+        q = q.filter(TagTranslation.category == category)
+    rows = q.order_by(TagTranslation.id).all()
+    return make_resp(data=[{
+        "id": r.id, "tagKey": r.tag_key, "zhLabel": r.zh_label, "category": r.category or "other",
+    } for r in rows])
+
+
+@router.post("/tags")
+async def create_tag(req: Request, db: Session = Depends(get_db)):
+    if not _verify_token(req):
+        return make_resp(401, msg="未授权")
+    body = await req.json()
+    tag_key = body.get("tagKey", "").strip()
+    zh_label = body.get("zhLabel", "").strip()
+    category = body.get("category", "other")
+    if not tag_key or not zh_label:
+        return make_resp(400, msg="tagKey和zhLabel不能为空")
+    existing = db.query(TagTranslation).filter(TagTranslation.tag_key == tag_key).first()
+    if existing:
+        existing.zh_label = zh_label
+        existing.category = category
+        db.commit()
+        return make_resp(data={"id": existing.id, "tagKey": tag_key, "zhLabel": zh_label, "category": category})
+    row = TagTranslation(tag_key=tag_key, zh_label=zh_label, category=category)
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return make_resp(data={"id": row.id, "tagKey": tag_key, "zhLabel": zh_label, "category": category})
+
+
+@router.put("/tags/{tag_id}")
+async def update_tag(tag_id: int, req: Request, db: Session = Depends(get_db)):
+    if not _verify_token(req):
+        return make_resp(401, msg="未授权")
+    row = db.query(TagTranslation).filter(TagTranslation.id == tag_id).first()
+    if not row:
+        return make_resp(404, msg="标签不存在")
+    body = await req.json()
+    for field in ["tagKey", "zhLabel", "category"]:
+        if field in body:
+            setattr(row, "tag_key" if field == "tagKey" else "zh_label" if field == "zhLabel" else "category", body[field])
+    db.commit()
+    return make_resp(data={"id": row.id, "tagKey": row.tag_key, "zhLabel": row.zh_label, "category": row.category})
+
+
+@router.delete("/tags/{tag_id}")
+async def delete_tag(tag_id: int, req: Request, db: Session = Depends(get_db)):
+    if not _verify_token(req):
+        return make_resp(401, msg="未授权")
+    row = db.query(TagTranslation).filter(TagTranslation.id == tag_id).first()
+    if not row:
+        return make_resp(404, msg="标签不存在")
+    db.delete(row)
+    db.commit()
+    return make_resp(msg="删除成功")

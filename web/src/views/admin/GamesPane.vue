@@ -95,12 +95,40 @@
           <el-descriptions-item label="设备ID"><span class="mono-text">{{ detail.deviceId || '-' }}</span></el-descriptions-item>
           <el-descriptions-item label="性别">{{ detail.gender }}</el-descriptions-item>
           <el-descriptions-item label="称号">{{ detail.ending_title_name || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="属性" :span="2"><pre class="json-block">{{ JSON.stringify(detail.attrs, null, 2) }}</pre></el-descriptions-item>
+          <el-descriptions-item label="属性" :span="2">
+            <div class="attr-grid">
+              <div v-for="(val, key) in detail.attrs" :key="key" class="attr-item">
+                <span class="attr-label">{{ attrLabel(key) }}</span>
+                <span :class="['attr-val', typeof val === 'number' && val < 0 ? 'neg' : typeof val === 'number' && val > 0 ? 'pos' : '']">{{ typeof val === 'number' ? val : val }}</span>
+              </div>
+              <span v-if="!detail.attrs || !Object.keys(detail.attrs).length" style="color:#cbd5e1">-</span>
+            </div>
+          </el-descriptions-item>
           <el-descriptions-item label="天赋" :span="2">
             <el-tag v-for="t in (detail.talents||[])" :key="t.name||t" size="small" effect="plain" round style="margin:2px 4px 2px 0">{{ t.name || t }}</el-tag>
             <span v-if="!detail.talents || !detail.talents.length" style="color:#cbd5e1">-</span>
           </el-descriptions-item>
-          <el-descriptions-item label="人生状态" :span="2"><pre class="json-block">{{ JSON.stringify(detail.life_state, null, 2) }}</pre></el-descriptions-item>
+          <el-descriptions-item label="人生状态" :span="2">
+            <div class="life-state-section">
+              <div v-if="allStatusTags.length" class="state-tags">
+                <span class="state-label">状态：</span>
+                <el-tag v-for="tag in allStatusTags" :key="tag" :type="statusTagType(tag)" size="small" effect="plain" style="margin:2px 4px 2px 0">{{ statusLabel(tag) }}</el-tag>
+              </div>
+              <div v-if="detail.life_state && detail.life_state.met_encounters && Object.keys(detail.life_state.met_encounters).length" class="state-tags">
+                <span class="state-label">偶遇：</span>
+                <el-tag v-for="(enc, eid) in detail.life_state.met_encounters" :key="eid" type="info" size="small" effect="plain" style="margin:2px 4px 2px 0">{{ enc.nickname || eid }} ({{ enc.first_meet_age }}岁相遇)</el-tag>
+              </div>
+              <div v-if="detail.life_state && detail.life_state.karma !== undefined" class="state-tags">
+                <span class="state-label">业力：</span>
+                <span :class="['attr-val', detail.life_state.karma > 0 ? 'pos' : detail.life_state.karma < 0 ? 'neg' : '']">{{ detail.life_state.karma }}</span>
+              </div>
+              <div v-if="hasOtherLifeState" class="state-tags">
+                <span class="state-label">其他：</span>
+                <span v-for="(val, key) in otherLifeState" :key="key" class="other-state-item">{{ key }}：{{ typeof val === 'object' ? JSON.stringify(val) : val }}</span>
+              </div>
+              <span v-if="!detail.life_state" style="color:#cbd5e1">-</span>
+            </div>
+          </el-descriptions-item>
         </el-descriptions>
         <div class="timeline-section">
           <div class="timeline-title">人生时间线</div>
@@ -119,8 +147,9 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { listGames, getGame, deleteGame } from '../../api/admin'
+import { getTags } from '../../api'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 const loading = ref(false)
@@ -133,7 +162,13 @@ const filters = reactive({ world: '', isFinished: '', gameId: '', ip: '', device
 const detailVisible = ref(false)
 const detail = ref(null)
 
-onMounted(loadList)
+const tagMap = ref({})
+const attrLabelMap = { health:'健康', wealth:'家境', intelligence:'智慧', family:'亲情', social:'人缘', appearance:'颜值', money:'金钱', happiness:'幸福', strength:'战力', luck:'气运' }
+
+onMounted(async () => {
+  loadList()
+  try { const res = await getTags(); if (res.code === 200) tagMap.value = res.data || {} } catch (e) {}
+})
 
 function worldLabel(w) { return { modern:'现代', xianxia:'修仙', bazi:'八字' }[w] || w }
 
@@ -147,9 +182,52 @@ function isKeyEvent(t) {
   return !plain.some(p => (t.event || '').includes(p))
 }
 
-function attrLabel(k) {
-  return { health:'健康', wealth:'家境', intelligence:'智慧', family:'亲情', social:'人缘', appearance:'颜值', money:'金钱', happiness:'幸福', strength:'战力', luck:'气运' }[k] || k
+function attrLabel(k) { return attrLabelMap[k] || tagMap.value[k] || k }
+
+const STATUS_CN = {}
+
+function statusLabel(tag) { return tagMap.value[tag] || STATUS_CN[tag] || tag }
+
+function statusTagType(tag) {
+  if (['married', 'in_love', 'has_child', 'has_job', 'retired', 'brave', 'popular', 'social_butterfly', 'has_friend'].includes(tag)) return 'success'
+  if (['divorced', 'unemployed', 'dropped_out', 'sick', 'injured', 'bullied', 'tired', 'weak', 'lonely', 'depressed', 'alcoholic', 'fugitive'].includes(tag)) return 'danger'
+  if (['pregnant', 'vocational', 'gamer', 'rich', 'poor', 'celebrity'].includes(tag)) return 'warning'
+  return 'info'
 }
+
+const allStatusTags = computed(() => {
+  if (!detail.value || !detail.value.life_state) return []
+  const ls = detail.value.life_state
+  const tags = [...(ls.player_tags || [])]
+  for (const [k, v] of Object.entries(ls)) {
+    if (k === 'player_tags' || k === 'met_encounters' || k === 'karma') continue
+    if (v === true && !tags.includes(k)) tags.push(k)
+  }
+  return tags
+})
+
+const hasOtherLifeState = computed(() => {
+  if (!detail.value || !detail.value.life_state) return false
+  const ls = detail.value.life_state
+  const skip = ['player_tags', 'met_encounters', 'karma']
+  for (const k of Object.keys(ls)) {
+    if (skip.includes(k) || ls[k] === true || typeof ls[k] === 'object') continue
+    if (!tagMap.value[k]) return true
+  }
+  return false
+})
+
+const otherLifeState = computed(() => {
+  if (!detail.value || !detail.value.life_state) return {}
+  const ls = detail.value.life_state
+  const skip = ['player_tags', 'met_encounters', 'karma']
+  const result = {}
+  for (const [k, v] of Object.entries(ls)) {
+    if (skip.includes(k) || v === true || typeof v === 'object' || tagMap.value[k]) continue
+    result[k] = v
+  }
+  return result
+})
 
 async function loadList() {
   loading.value = true
@@ -220,6 +298,16 @@ async function handleDelete(row) {
 .score-label { font-size:12px; color:#94a3b8; margin-top:4px; }
 .detail-desc :deep(.el-descriptions__label) { width:80px; font-weight:600; color:#475569; }
 .json-block { margin:0; font-size:12px; color:#475569; background:#f8fafc; padding:8px; border-radius:6px; font-family:'SF Mono',SFMono-Regular,Consolas,monospace; max-height:160px; overflow:auto; }
+.attr-grid { display:flex; flex-wrap:wrap; gap:8px 16px; }
+.attr-item { display:flex; align-items:center; gap:4px; }
+.attr-label { font-size:13px; color:#64748b; }
+.attr-val { font-size:14px; font-weight:700; color:#334155; }
+.attr-val.pos { color:#059669; }
+.attr-val.neg { color:#dc2626; }
+.life-state-section { display:flex; flex-direction:column; gap:6px; }
+.state-tags { display:flex; flex-wrap:wrap; align-items:center; gap:4px; }
+.state-label { font-size:13px; color:#64748b; font-weight:600; min-width:70px; }
+.other-state-item { font-size:12px; color:#64748b; background:#f8fafc; padding:2px 8px; border-radius:4px; margin-right:8px; }
 .timeline-section { margin-top:20px; }
 .timeline-title { font-size:15px; font-weight:700; color:#1e293b; margin-bottom:14px; padding-left:2px; }
 .detail-timeline { padding-left:4px; }

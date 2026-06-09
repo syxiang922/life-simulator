@@ -23,6 +23,21 @@ BAD_LUCK_EVENTS = [
     "电脑硬盘坏了，重要的文件全没了。",
 ]
 
+CHILD_BAD_LUCK_EVENTS = [
+    "你心爱的玩具摔坏了，哭了好一阵。",
+    "你着凉发烧了，在家里难受了两天。",
+    "你跑闹时摔了一跤，膝盖擦破了皮。",
+    "你把奶瓶打翻了，衣服和被子都弄湿了。",
+    "你在外面玩时和别的小朋友闹了别扭，委屈得直掉眼泪。",
+]
+
+TEEN_BAD_LUCK_EVENTS = [
+    "你弄丢了文具和零花钱，心里懊恼了很久。",
+    "你淋了一场大雨，感冒了好几天。",
+    "你和同学闹了误会，心情低落了一整天。",
+    "你赶路时摔了一跤，疼得半天缓不过来。",
+]
+
 _fortune_cache = {}
 
 
@@ -107,8 +122,10 @@ def get_mercury_retro_event(age):
     Returns:
         随机选取的厄运事件描述字符串
     """
-    if age < 18:
-        pool = [e for e in BAD_LUCK_EVENTS if "投资" not in e and "贷款" not in e]
+    if age <= 6:
+        pool = CHILD_BAD_LUCK_EVENTS
+    elif age < 18:
+        pool = TEEN_BAD_LUCK_EVENTS
     else:
         pool = BAD_LUCK_EVENTS
 

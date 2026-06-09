@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     AI_API_KEY: str = ''
     AI_MODEL: str = 'deepseek-chat'
     AI_TEMPERATURE: float = 0.9
-    AI_MAX_TOKENS: int = 2000
+    AI_MAX_TOKENS: int = 1000000
     AI_ENABLE_THINKING: bool = False
 
     class Config:

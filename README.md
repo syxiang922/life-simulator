@@ -1,160 +1,155 @@
 # AI 人生模拟器
 
-基于 AI 驱动的人生模拟游戏，玩家通过选择天赋、分配属性、做出抉择来体验一段随机生成的人生旅程。
+一个以 AI 叙事为核心的人生模拟游戏。玩家从世界选择、天赋抽取、角色创建开始，进入由 AI 和事件系统共同驱动的人生流程，在不同年龄节点做出选择，经历成长、转折、死亡与结局总结。
 
-## 技术栈
+## 项目概览
 
-- **前端**: Vue 3 + Element Plus + Vite
-- **后端**: Python FastAPI + SQLAlchemy + MySQL
-- **AI**: 接入外部 AI API（支持流式输出）
+- 前端：Vue 3 + Element Plus + Vite
+- 后端：FastAPI + SQLAlchemy + MySQL
+- AI：兼容 OpenAI 风格接口，支持流式输出
+- 运行形态：PC 优先，单列固定舞台，页面宽度按 490px 设计，同时兼容手机收缩显示
 
-## 核心模块
+## 当前核心特性
 
-```
-server/
-├── main.py                    # 应用入口
-├── config.py                  # 配置（MySQL/AI）
-├── cache.py                   # 数据加载（事件库）
-├── data/
-│   ├── talent_data.py         # 天赋池数据
-│   └── event_data.py          # 事件库数据
-├── event_matcher.py           # 事件匹配引擎
-├── ai_prompts.py              # AI提示词模板
-├── validators.py              # AI输出JSON校验器
-├── systems/
-│   ├── talent_slots.py        # 天赋槽位限制、衰减
-│   ├── realm.py               # 修仙境界系统
-│   ├── social.py              # 评论系统
-│   ├── analytics.py           # 统计追踪、年度日记
-│   └── relationship.py        # NPC关系系统
-├── services/
-│   └── game_service.py        # 核心业务逻辑
-├── routes/
-│   ├── play.py                # 游戏API路由
-│   ├── talent.py              # 天赋API路由
-│   ├── query.py               # 查询API路由
-│   └── economy.py             # 日记/关系API路由
-├── models/
-│   ├── game.py                # 游戏模型
-│   └── event.py               # 事件模型
-└── database.py                # MySQL连接
-```
+### 1. 世界与角色创建
 
-## 功能清单
-
-### 1. 世界选择
-
-| 世界 | 主题 | 属性体系 |
-|------|------|----------|
-| 现代都市 | 平凡世界，不凡人生 | 健康、家境、智慧、人缘、颜值（15点） |
-| 凡人修仙 | 逆天改命，问道长生 | 体质、战力、悟性、气运（12点） |
-| 八字世界 | 天命所归，命由天定 | 由八字天干地支决定属性 |
+- 支持 `现代都市 / 凡人修仙 / 八字世界`
+- 现代世界和修仙世界使用属性点分配
+- 八字世界使用四柱输入
+- 支持昵称、性别、随机昵称
 
 ### 2. 天赋系统
 
-天赋按年龄段划分，抽卡时根据玩家当前年龄匹配对应天赋池：
+- 开局抽取一组天赋卡
+- 支持翻牌、单张刷新、确认选择
+- 游戏中途会在固定年龄节点触发再次抽天赋
+- 中途抽天赋会暂停主流程，选完后再恢复人生事件
 
-- 最多持有5个天赋（槽位机制）
-- 身体型天赋：40岁半衰，60岁失效
-- 心智型天赋：70岁半衰，80岁失效
-- 游戏中途在特定年龄（18、28、38、48、58、68、78、88、98）可抽取天赋
+当前中途抽天赋年龄：
 
-### 3. 事件系统
+- `18 / 28 / 38 / 48 / 58 / 68 / 78 / 88 / 98`
 
-**事件类型：**
-- `choice` - 分支选择事件（3个选项）
-- `ending` - 死亡/结局事件（无选项，直接结束）
+### 3. AI 出生背景与事件生成
 
-**标签系统：**
-- `age:20-35` - 年龄范围
-- `loc:gym` - 地点标签
-- `stat:health>=3` - 属性阈值
-- `category:career` - 事件分类
+- 创建角色后由 AI 生成出生背景
+- 点击开始人生后进入第一年事件
+- 每次选择后，由 AI 续写结果文本并生成下一事件
+- 结局页的 `称号 / 评分 / 总结` 必须由 AI 返回，不再本地伪造
 
-### 4. 事件匹配引擎
+### 4. 事件流展示
 
-每次需要生成事件时，系统通过匹配引擎从事件库中筛选：
+游戏内事件流当前遵循这套顺序：
 
-**匹配规则：**
-- **硬性条件**（必须满足）：年龄区间、属性阈值、状态要求
-- **软性条件**（加分项）：玩家持有的标签、场景匹配
+1. 出生背景
+2. 点击开始人生
+3. 当前年龄结果文本
+4. 普通事件或附加日志
+5. 如命中中途抽天赋，则先进入抽天赋流程
+6. 抽完天赋后再继续展示该年龄的下一张选择事件
+7. 玩家做出选择，进入下一年龄
 
-### 5. 偶遇系统
+### 5. 年龄语义约束
 
-**触发概率公式：**
+项目已经对低龄事件做了额外限制，避免 AI 产生明显违和内容：
+
+- `0-3岁`：只允许婴幼儿反应型选项，如哭闹、依赖、发呆
+- `4-6岁`：只允许儿童级别的小反应或小选择
+- 幼年阶段不应出现“你的钱包”“你的手机”“你投资”“你辞职”这类成人语境
+- 幼年花费会表述为家庭支出，而不是儿童自己承担生活费
+
+### 6. 金额一致性
+
+项目已经增加金额对齐规则：
+
+- AI 文案中如果写了具体金额，展示的 `money` 扣增必须与文案一致
+- 不再重复叠加 `money_change` 和 `attrChange.money`
+- 如果存在金钱变化但文案没写金额，后端会补齐金额说明，避免玩家只看到扣钱看不到原因
+
+## 目录结构
+
+```text
+server/
+  main.py                  # FastAPI 入口
+  config.py                # 数据库 / AI 配置
+  database.py              # 数据库连接
+  ai_prompts.py            # AI 提示词模板
+  validators.py            # AI 返回结构校验
+  event_matcher.py         # 事件匹配
+  cache.py                 # 事件缓存
+  data/
+    event_data.py          # 事件数据
+    talent_data.py         # 天赋数据
+  models/
+    game.py                # 游戏与配置模型
+    event.py               # 事件模型
+  routes/
+    play.py                # 主游戏接口
+    admin.py               # 后台接口
+  services/
+    game_service.py        # AI 调用、天赋、年度事件等核心服务
+  systems/
+    fortune.py             # 运势 / 厄运事件
+    talent_slots.py        # 天赋槽与衰减
+    social.py              # 评论系统
+    analytics.py           # 日记与统计
+    relationship.py        # 关系系统
+    legacy.py              # 因果 / 业力
+    world_system.py        # 世界年份与时代上下文
+
+web/
+  src/
+    api/                   # 前端请求封装
+    views/
+      LifeSimulator.vue    # 主游戏页面
+      admin/               # 后台页面
 ```
-P = (人缘属性 * 0.01) + 地点人流量系数
-```
 
-**匹配规则：**
-- 从"已完成游戏"中随机抽取
-- 同世界类型
-- 数据脱敏：仅提取公开信息
+## 主要接口
 
-### 6. AI提示词系统
+### 游戏流程
 
-- 严格的JSON输出格式要求
-- 属性平衡规则（高风险高回报）
-- 状态流转规则（add/remove标签）
-- 年龄阶段约束
+- `POST /api/life/draw-talents`
+- `POST /api/life/refresh-talent`
+- `POST /api/life/create`
+- `POST /api/life/init-story?stream=1`
+- `POST /api/life/choose?stream=1`
+- `POST /api/life/mid-game-draw`
+- `POST /api/life/mid-game-select`
+- `POST /api/life/finish`
+- `POST /api/life/restart`
 
-### 7. 其他功能
+### 查询与恢复
 
-- **角色创建**: 昵称（随机生成）、性别、属性点分配、八字选择
-- **出生背景**: AI根据属性和天赋生成
-- **流式输出**: SSE实时显示AI生成进度
-- **打字机效果**: 事件文本逐字显示
-- **游戏中抽卡**: 特定年龄触发天赋抽取
-- **AI总结**: 人生总结、称号、评分、性格分析
+- `GET /api/life/check-ip`
+- `GET /api/life/continue/:gameId`
+- `GET /api/life/leaderboard`
+- `GET /api/life/history`
 
-## 游戏流程
+### 其他
 
-```
-选择世界 → 抽取天赋(按年龄段) → 创建角色 → AI生成出生背景
-    ↓
-点击开始人生 → 事件匹配引擎选取第一个事件 + 3选项
-    ↓
-┌──────────────────────────────────────────────┐
-│  选择一个选项                                   │
-│      ↓                                        │
-│  AI续写剧情 + JSON校验 + 属性变化               │
-│      ↓                                        │
-│  推进年龄，触发普通事件（事件库匹配）             │
-│      ↓                                        │
-│  判断抽卡年龄 → 是 → 按年龄段抽取天赋           │
-│      ↓                                        │
-│  偶遇概率计算 → P = (人缘*0.01) + 人流量系数    │
-│      ↓                                        │
-│  事件匹配引擎选取下一个事件                      │
-│      ↓                                        │
-│  判断死亡 → 否 → 返回选择                       │
-└──────────────────────────────────────────────┘
-    ↓ (死亡)
-展示死亡原因 → 点击进入AI总结 → 结局展示
-    ↓
-再来一次
-```
+- `GET /api/health`
 
-## API 接口
+## 当前玩法说明
 
-| 方法 | 路径 | 说明 |
-|------|------|------|
-| POST | `/api/life/draw-talents` | 抽取天赋（支持年龄参数） |
-| POST | `/api/life/refresh-talent` | 刷新单个天赋 |
-| POST | `/api/life/create` | 创建游戏 |
-| POST | `/api/life/init-story?stream=1` | 初始化出生背景（SSE） |
-| POST | `/api/life/choose?stream=1` | 做出选择/推进剧情（SSE） |
-| POST | `/api/life/mid-game-draw` | 游戏中按年龄抽取天赋 |
-| POST | `/api/life/mid-game-select` | 游戏中选择天赋（含属性修正） |
-| POST | `/api/life/finish` | 结束游戏 + AI总结 |
-| POST | `/api/life/restart` | 重新开始 |
-| GET | `/api/life/leaderboard` | 排行榜 |
-| GET | `/api/life/history` | 游戏历史 |
-| GET | `/api/life/diary/:gameId` | 查询年度日记 |
-| GET | `/api/life/relations/:gameId` | 查询所有关系 |
-| GET | `/api/health` | 健康检查 |
+### 标准流程
 
-## 快速开始
+1. 选择世界
+2. 抽取并确认开局天赋
+3. 输入昵称、性别，分配属性或填写八字
+4. 创建角色
+5. AI 生成出生背景
+6. 点击开始人生
+7. 逐年经历事件与选择
+8. 中途可能触发抽天赋
+9. 死亡后进入 AI 结局总结
+
+### 继续游玩
+
+- 前端会根据设备 ID 检查未完成存档
+- 如果存在未完成人生，首页会显示 `继续游玩 / 重新开始`
+- 如果出生背景生成失败，不会直接掉进空白游玩页，而会停留在可恢复入口
+
+## 运行方式
 
 ### 环境要求
 
@@ -167,7 +162,6 @@ P = (人缘属性 * 0.01) + 地点人流量系数
 ```bash
 cd server
 pip install -r requirements.txt
-# 配置 .env 文件
 python main.py
 ```
 
@@ -179,17 +173,41 @@ npm install
 npm run dev
 ```
 
-前端运行在 `http://localhost:5760`，自动代理到后端。
+默认前端开发地址：
 
-### 环境变量
+- [http://localhost:5760](http://localhost:5760)
 
-```
+## 环境变量
+
+后端主要配置项示例：
+
+```env
 DB_HOST=localhost
 DB_PORT=3306
 DB_NAME=life_simulator
 DB_USER=root
 DB_PASS=your_password
+
 AI_ENDPOINT=https://your-ai-endpoint
 AI_API_KEY=your_api_key
 AI_MODEL=your_model_name
+AI_TEMPERATURE=0.9
 ```
+
+## AI 配置说明
+
+- 后台允许配置较大的 `max_tokens`
+- 但实际请求会在服务端按当前兼容接口的上限进行裁剪，避免请求直接 400
+- 结局生成会校验关键字段完整性，AI 返回不完整时会重试
+
+## 已知说明
+
+- 当前项目仍有一处偶发的 Vite 构建配置问题：有时会出现 `index.html` 被识别为绝对路径的报错，这不是游戏逻辑本身的问题
+- 存档、事件缓存和 AI 生成结果之间存在历史旧数据时，旧时间线不会自动回写，只对新生成流程生效
+
+## 后续建议
+
+- 继续收紧低龄事件数据库
+- 为金额变化增加更严格的自动校验与回写
+- 完整收回到 AI 优先模式，减少数据库模板直接裸出给玩家的情况
+- 为 README 增加后台管理说明和数据库初始化步骤

@@ -553,6 +553,11 @@ async def choose_endpoint(req: Request, db: Session = Depends(get_db)):
 
                 db_event = None
                 matched_event = match_events(ctx, top_n=1, event_type="choice") if random.random() < 0.4 else None
+                matched_is_death = False
+                if matched_event:
+                    matched_tags = matched_event.get("tags", []) or []
+                    matched_category = matched_event.get("category", "")
+                    matched_is_death = "category:death" in matched_tags or matched_category == "死亡"
 
                 if matched_event:
                     choices = matched_event.get("choices", [])
@@ -582,10 +587,48 @@ async def choose_endpoint(req: Request, db: Session = Depends(get_db)):
                         if timeline[i].get("age") == next_age:
                             insert_idx = i
                     timeline.insert(insert_idx, choice_entry)
+
+                    if matched_is_death:
+                        death_cause = matched_event.get("title", "意外")
+                        death_desc = f"{matched_event.get('title', '')}——{matched_event.get('content', '')}" if matched_event.get('content') else "你的生命走到了尽头..."
+                        timeline.append({"age": next_age, "event": death_desc})
+                        timeline.append({"age": next_age, "event": "你的生命走到了尽头..."})
+                        record_death_cause(death_cause)
+                        record_age_at_death(next_age)
+                        record_world_played(game.world)
+                        save_legacy(game.game_id, {
+                            "age": next_age, "attrs": new_attrs,
+                            "ending_title_name": game.ending_title_name or "",
+                            "death_cause": death_cause,
+                            "karma": get_karma(game.game_id),
+                            "talents": game.talents or [],
+                            "nickname": game.nickname or "",
+                            "score": 0,
+                        })
+                        game.is_finished = 1
+                        game.current_event = None
+                        game.ending_title = "人生落幕"
+                        game.phase = "dead"
+                        game.age = next_age
+                        game.attrs = new_attrs
+                        game.timeline = timeline
+                        game.updated_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                        db.commit()
+                        result = {
+                            "gameId": game.game_id, "age": game.age, "phase": game.phase,
+                            "log": matched_event.get("title", ""), "attrs": game.attrs,
+                            "attrChange": attr_change, "timeline": game.timeline,
+                            "nextEvent": None, "isFinished": True,
+                            "shouldDrawTalent": None,
+                            "fortune": fortune_data,
+                            "comments": comments,
+                        }
+                        return result
+
                     game.current_event = ensure_min_choices({
                         "age": next_age, "title": matched_event.get("title", ""),
                         "description": matched_event.get("content", ""),
-                        "choices": choices,
+                        "choices": choices if choices else None,
                     })
                     if game.current_event:
                         game.current_event["age"] = next_age
@@ -772,9 +815,23 @@ async def choose_endpoint(req: Request, db: Session = Depends(get_db)):
                         insert_idx = i
                 timeline.insert(insert_idx, choice_entry)
 
-                if ai_result.get("isDead") or new_attrs.get("health", 1) <= 0:
-                    timeline.append({"age": next_age, "event": "你的生命走到了尽头..."})
+                if ai_result.get("isDead") or new_attrs.get("health", 1) <= 0 or matched_is_death:
                     death_cause = ai_result.get("death_cause", "意外")
+                    ai_log_text = ai_result.get("story") or ai_result.get("log", "")
+                    if matched_is_death and matched_event:
+                        matched_m_title = matched_event.get("title", "")
+                        matched_m_content = matched_event.get("content", "")
+                        death_desc = f"{matched_m_title}——{matched_m_content}" if matched_m_content else "你的生命走到了尽头..."
+                        if not ai_log_text:
+                            ai_log_text = death_desc
+                        if death_cause == "意外":
+                            death_cause = matched_m_title
+                    elif ai_log_text:
+                        death_desc = ai_log_text
+                    else:
+                        death_desc = "你的生命走到了尽头..."
+                    timeline.append({"age": next_age, "event": death_desc})
+                    timeline.append({"age": next_age, "event": "你的生命走到了尽头..."})
                     record_death_cause(death_cause)
                     record_age_at_death(next_age)
                     record_world_played(game.world)
@@ -796,10 +853,46 @@ async def choose_endpoint(req: Request, db: Session = Depends(get_db)):
                     game.phase = "dead"
                     game.age = next_age
                 else:
-                    game.current_event = ensure_min_choices(ai_result.get("nextEvent"))
-                    if game.current_event:
-                        game.current_event["age"] = next_age
-                    game.age = next_age
+                    raw_next_event = ai_result.get("nextEvent")
+                    next_event_is_death = False
+                    death_cause = ai_result.get("death_cause", "意外")
+                    if raw_next_event:
+                        raw_choices = raw_next_event.get("choices")
+                        next_event_tags = raw_next_event.get("tags") or []
+                        if (raw_choices is not None and len(raw_choices) == 0) or raw_next_event.get("type") == "ending" or any("category:death" in (t or "") for t in next_event_tags):
+                            next_event_is_death = True
+                    if next_event_is_death:
+                        next_ev_title = raw_next_event.get("title", "") if raw_next_event else ""
+                        next_ev_desc = raw_next_event.get("description", "") if raw_next_event else ""
+                        death_desc = f"{next_ev_title}——{next_ev_desc}" if next_ev_desc else (next_ev_title or "你的生命走到了尽头...")
+                        if death_cause == "意外":
+                            death_cause = next_ev_title or "意外"
+                        timeline.append({"age": next_age, "event": death_desc})
+                        timeline.append({"age": next_age, "event": "你的生命走到了尽头..."})
+                        record_death_cause(death_cause)
+                        record_age_at_death(next_age)
+                        record_world_played(game.world)
+                        save_legacy(game.game_id, {
+                            "age": next_age, "attrs": new_attrs,
+                            "ending_title_name": game.ending_title_name or "",
+                            "death_cause": death_cause,
+                            "karma": get_karma(game.game_id),
+                            "talents": game.talents or [],
+                            "nickname": game.nickname or "",
+                            "score": 0,
+                        })
+                        deathbed = generate_deathbed_review(game.game_id)
+                        timeline.append({"age": next_age, "event": deathbed[:200]})
+                        game.is_finished = 1
+                        game.current_event = None
+                        game.ending_title = "人生落幕"
+                        game.phase = "dead"
+                        game.age = next_age
+                    else:
+                        game.current_event = ensure_min_choices(raw_next_event)
+                        if game.current_event:
+                            game.current_event["age"] = next_age
+                        game.age = next_age
 
                 game.attrs = new_attrs
                 game.timeline = timeline

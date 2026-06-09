@@ -104,6 +104,7 @@ DEFAULT_MAINLINES = {
 # AI 生成事件时使用的年龄阶段与属性变化约束提示词
 AGE_CONSTRAINTS = """【年龄阶段约束】
 - **0-6岁（幼儿期）**：被动事件为主，家庭教育、启蒙、天真童年。禁止投资/创业/恋爱。
+- **0-6岁补充**：禁止出现“你的钱包”“你的手机”“你加班”“你投资亏钱”这类成人语境；若涉及金钱，只能写成家庭为你花费、家里损失、玩具或物品损坏。
 - **7-12岁（童年期）**：学校生活、友谊、探索兴趣。禁止投资/创业/恋爱。
 - **13-17岁（青春期）**：学业压力、青春烦恼、升学选择、校园生活、叛逆行为。
 - **18-25岁（青年期）**：高考、大学、初恋、职业选择、独立生活、参军等。
@@ -286,8 +287,12 @@ def ensure_min_choices(event):
     Returns:
         dict: 补齐选项后的事件字典
     """
-    if not event or not event.get("choices"):
+    if not event:
         return event
+    choices = event.get("choices")
+    if not choices:
+        event["choices"] = []
+        choices = event["choices"]
     if len(event["choices"]) >= 2:
         return event
     # 默认选项池
@@ -418,8 +423,12 @@ def generate_year_events(talents, world, age, life_state, num=2, db=None):
         cost = 1000
         if age <= 6:
             cost = 500
+            events.append({"text": f"家里为照顾你的成长花费了{cost}元。", "attr": {"money": -cost}})
+            return events
         elif age <= 18:
             cost = 800
+            events.append({"text": f"家里在你这一年的学习和生活上支出了{cost}元。", "attr": {"money": -cost}})
+            return events
         elif age <= 22:
             cost = 1200
         elif age <= 60:
@@ -526,9 +535,38 @@ def _normalize_ai_result(result: dict) -> dict:
         ac = result.get("attrChange", {})
         if not isinstance(ac, dict):
             ac = {}
-        ac["money"] = ac.get("money", 0) + money_change
+        if "money" not in ac:
+            ac["money"] = money_change
         result["attrChange"] = ac
+    if "score" in result:
+        try:
+            result["score"] = int(float(result["score"]))
+        except (ValueError, TypeError):
+            result["score"] = 0
+    _ensure_money_text_alignment(result)
     return result
+
+
+def _ensure_money_text_alignment(result: dict):
+    attr_change = result.get("attrChange", {})
+    if not isinstance(attr_change, dict):
+        return
+    money_delta = attr_change.get("money", 0)
+    if not isinstance(money_delta, (int, float)) or money_delta == 0:
+        return
+
+    story = result.get("story", "")
+    log = result.get("log", "")
+    combined = f"{story} {log}"
+    if re.search(r"([0-9]+)\s*元", combined) or any(word in combined for word in ["花费", "花了", "损失", "赔了", "赚了", "收入", "支出"]):
+        return
+
+    amount = abs(int(money_delta))
+    suffix = f"花费了{amount}元。" if money_delta < 0 else f"获得了{amount}元。"
+    if isinstance(result.get("story"), str) and result["story"].strip():
+        result["story"] = result["story"].rstrip("。") + "，" + suffix
+    elif isinstance(result.get("log"), str) and result["log"].strip():
+        result["log"] = result["log"].rstrip("。") + "，" + suffix
 
 
 def parse_ai_json(content: str) -> dict:
@@ -551,6 +589,9 @@ def parse_ai_json(content: str) -> dict:
     """
     if not content:
         raise ValueError("AI返回内容为空")
+    # 移除 markdown 代码块标记
+    content = re.sub(r"```(?:json)?\s*", "", content)
+    content = content.strip()
     # 第一轮：直接解析
     try:
         result = json.loads(content)
@@ -611,6 +652,11 @@ async def call_ai(system_prompt: str, user_prompt: str) -> dict:
     if not settings.AI_ENDPOINT or not settings.AI_API_KEY:
         raise ValueError("AI未配置")
 
+    # 当前接入的兼容接口会拒绝超过 393216 的 max_tokens。
+    # 管理后台可以保留更大的配置值，但实际请求时需要裁剪到可接受范围内，
+    # 否则会直接 400，进而把游戏卡在出生背景或事件生成阶段。
+    request_max_tokens = max(1, min(int(settings.AI_MAX_TOKENS or 0), 393216))
+
     # 根据 API 端点判断接口类型
     anthropic = "/anthropic" in settings.AI_ENDPOINT
     external = "/external" in settings.AI_ENDPOINT or "/api/ai" in settings.AI_ENDPOINT
@@ -620,7 +666,7 @@ async def call_ai(system_prompt: str, user_prompt: str) -> dict:
         api_url = settings.AI_ENDPOINT if settings.AI_ENDPOINT.endswith("/v1/messages") else settings.AI_ENDPOINT.rstrip("/") + "/v1/messages"
         body = {
             "model": settings.AI_MODEL,
-            "max_tokens": settings.AI_MAX_TOKENS,
+            "max_tokens": request_max_tokens,
             "system": system_prompt,
             "messages": [{"role": "user", "content": [{"type": "text", "text": user_prompt}]}],
         }
@@ -635,7 +681,7 @@ async def call_ai(system_prompt: str, user_prompt: str) -> dict:
                 {"role": "user", "content": user_prompt},
             ],
             "temperature": settings.AI_TEMPERATURE,
-            "max_tokens": settings.AI_MAX_TOKENS,
+            "max_tokens": request_max_tokens,
         }
         headers = {"Content-Type": "application/json", "X-API-Key": settings.AI_API_KEY}
     # 标准 OpenAI 兼容格式（使用 Bearer Token 认证）
@@ -648,7 +694,7 @@ async def call_ai(system_prompt: str, user_prompt: str) -> dict:
                 {"role": "user", "content": user_prompt},
             ],
             "temperature": settings.AI_TEMPERATURE,
-            "max_tokens": settings.AI_MAX_TOKENS,
+            "max_tokens": request_max_tokens,
         }
         if getattr(settings, "AI_ENABLE_THINKING", False):
             body["enable_thinking"] = True
@@ -746,6 +792,8 @@ async def call_ai_stream(system_prompt: str, user_prompt: str, on_chunk=None) ->
     if not settings.AI_ENDPOINT or not settings.AI_API_KEY:
         raise ValueError("AI未配置")
 
+    request_max_tokens = max(1, min(int(settings.AI_MAX_TOKENS or 0), 393216))
+
     anthropic = "/anthropic" in settings.AI_ENDPOINT
     external = "/external" in settings.AI_ENDPOINT or "/api/ai" in settings.AI_ENDPOINT
 
@@ -765,7 +813,7 @@ async def call_ai_stream(system_prompt: str, user_prompt: str, on_chunk=None) ->
             {"role": "user", "content": user_prompt},
         ],
         "temperature": settings.AI_TEMPERATURE,
-        "max_tokens": settings.AI_MAX_TOKENS,
+        "max_tokens": request_max_tokens,
         "stream": True,
     }
     if getattr(settings, "AI_ENABLE_THINKING", False):

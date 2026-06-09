@@ -259,7 +259,7 @@ class AIConfig(Base):
     api_key = Column(String(200), nullable=False, default="", comment="API密钥")
     model = Column(String(100), nullable=False, default="deepseek-chat", comment="模型名称")
     temperature = Column(Float, default=0.9, comment="温度参数")
-    max_tokens = Column(Integer, default=2000, comment="最大token数")
+    max_tokens = Column(Integer, default=1000000, comment="最大token数")
     enable_thinking = Column(SmallInteger, default=0, comment="是否启用深度思考")
     
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), comment="更新时间")

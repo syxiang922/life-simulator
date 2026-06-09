@@ -24,7 +24,7 @@
         </el-col>
         <el-col :span="12">
           <el-form-item label="最大Token">
-            <el-input-number v-model="form.max_tokens" :min="100" :max="32000" :step="100" style="width:100%" />
+            <el-input-number v-model="form.max_tokens" :min="100" :max="1000000" :step="1000" style="width:100%" />
           </el-form-item>
         </el-col>
       </el-row>
@@ -52,7 +52,7 @@ const form = reactive({
   api_key: '',
   model: 'deepseek-chat',
   temperature: 0.9,
-  max_tokens: 2000,
+  max_tokens: 1000000,
   enable_thinking: false,
 })
 

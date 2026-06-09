@@ -29,6 +29,7 @@
         <el-tab-pane label="天赋管理" name="talents"><TalentsPane /></el-tab-pane>
         <el-tab-pane label="游戏数据" name="games"><GamesPane /></el-tab-pane>
         <el-tab-pane label="AI配置" name="ai"><AIConfigPane /></el-tab-pane>
+        <el-tab-pane label="标签翻译" name="tags"><TagsPane /></el-tab-pane>
       </el-tabs>
     </main>
   </div>
@@ -42,6 +43,7 @@ import EventsPane from './admin/EventsPane.vue'
 import TalentsPane from './admin/TalentsPane.vue'
 import GamesPane from './admin/GamesPane.vue'
 import AIConfigPane from './admin/AIConfigPane.vue'
+import TagsPane from './admin/TagsPane.vue'
 
 const loggedIn = ref(false)
 const tokenInput = ref('')
